@@ -98,7 +98,7 @@ What happens behind the scenes when a folder becomes a project:
 - **Removing it from the list:** use the bin icon on its card. It deletes only the link `D:\Editing\projects\<folder name>`, which has a shortcut arrow in File Explorer. Your folder and footage stay untouched.
 
 ### Export
-**Export** renders the current edit straight from `work/edit.json` (or `work/promo.json`, or `work/testimonial.json`). It uses the same Remotion composition and asset staging as `tools/render.py`, with no AI turn involved, so it needs no Claude sign-in. Pick one of two outputs:
+**Export** renders the current edit straight from `work/edit.json` (or `work/promo.json`, `work/testimonial.json` or `work/alumni.json`). It uses the same Remotion composition and asset staging as `tools/render.py`, with no AI turn involved, so it needs no Claude sign-in. Pick one of two outputs:
 
 | Output | Quality | File | How it is made |
 |---|---|---|---|
@@ -185,6 +185,7 @@ The bar's buttons hand work to the AI editor. The skill keeps its own approval g
 Where the draft stands is saved in `work/editor/state.json`, so it survives a page reload.
 
 ### Request changes
+- Opens from the 1st draft (its button and the storyboard dialog) while a draft is in review; the AI features bar no longer has its own Request changes button (Ask AI does the same).
 - A large text box for changes, written the way you would tell Claude (*"At 0:24 move the card to the left, it covers the face"*).
 - **Insert time** adds the player's current time and file name at the cursor.
 - **Send changes** (or **Ctrl+Enter**) sends it. While a 1st draft is in progress, the message tells the AI editor what to redo afterwards: remake the storyboard, or render the draft again.
@@ -230,7 +231,7 @@ The Silence remover opens over the editor, working directly on the video in the 
 - **Timeline colours:** gray = a removed silence, red = a removed unwanted part, red outline = an unwanted part found but not removed yet, red-and-gray stripes = a silence and an unwanted part covering the same time (labelled *Overlap*). The eye buttons sit on top of all of them.
 
 ### Timeline (bottom)
-The timeline is read from the props that drive the Remotion render: `work/edit.json`, `work/promo.json` (promo videos) or `work/testimonial.json` (testimonial videos, the **Testimonial** composition, 1080 × 1920), so it shows the real edit at its real times. The newest file wins, except that an `edit.json` holding only footage cuts never hides a promo or testimonial layout. For a testimonial: V1 shows the shots (both speakers, speaker A or B), V2 the whiteboard panels and B-roll, CC the captions, A1 the voice and music. The live preview draws it with the Testimonial composition. Timeline changes (cut, delete, drop, colour) are refused there with a message; ask the AI editor.
+The timeline is read from the props that drive the Remotion render: `work/edit.json`, `work/promo.json` (promo videos), `work/testimonial.json` (testimonial videos, the **Testimonial** composition, 1080 × 1920) or `work/alumni.json` (alumni stories, the **AlumniStory** composition, 1080 × 1920: shots on V1, whiteboard boards and B-roll on V2), so it shows the real edit at its real times. The newest file wins, except that an `edit.json` holding only footage cuts never hides a promo or testimonial layout. For a testimonial: V1 shows the shots (both speakers, speaker A or B), V2 the whiteboard panels and B-roll, CC the captions, A1 the voice and music. The live preview draws it with the Testimonial composition. Timeline changes (cut, delete, drop, colour) are refused there with a message; ask the AI editor. On the Testimonial and AlumniStory layouts the Edit tab changes the sound only: the Voice clip's volume (saved as `voiceVolume`, which the render applies to the source video) and the music volume, each with Undo. Other changes there go through the AI editor.
 
 | Track | What is on it |
 |---|---|
@@ -299,6 +300,44 @@ Hover the keyboard icon in the timeline header to see them.
 | **Shift + scroll** | Move the timeline left / right |
 
 The keys do nothing while you type in a box, or while a dialog or the Silence remover popup is open, so they never clash with typing or with the Silence remover's own shortcuts.
+
+### Tools ported from OpenReel Video
+Features taken from [OpenReel Video](https://github.com/Augani/openreel-video) (MIT, © 2024-2026 Augustus Otu and contributors) and rebuilt on this editor's own pieces (the bridge, the Remotion compositions, the Studio page). The OpenReel app itself is not included; its notice is kept in the code that follows it (`remotion/src/fade.ts`, `transition.tsx`, `grade.ts`, the bridge's audio-info code and the Color tab).
+
+| Feature | Where | How it works |
+|---|---|---|
+| **Waveforms** | Voice and Music clips on A1 | The bridge decodes each sound file once with ffmpeg (mono, 22.05 kHz) and keeps the peaks (100 a second) in `work/editor/audio/`; the clip draws them, scaled to the file's loudest moment and the clip's volume |
+| **Fade in / Fade out** | Edit tab, Voice (Testimonial / Alumni) and Music | 0–10 s. The volume is the lower of two straight ramps (OpenReel's fade envelope); the clip shows the ramps. Saved as `fadeIn` / `fadeOut` on the music, `voiceFadeIn` / `voiceFadeOut` for a one-source layout's voice |
+| **Volume above 100%** | Edit tab | Up to 200%: the live preview uses Web Audio for it and the export may amplify; Graphics off boosts only when the source footage itself is playing |
+| **Beat markers** | Music button in the timeline toolbar (**B**) | The music's tempo (autocorrelation of its onsets, 60–180 BPM) and beat grid, from the bridge; ticks on the ruler, bar lines down the tracks; the button shows the BPM. OpenReel's own peak picking found no beats on soft music beds, so only its beat grid is kept |
+| **Transitions** | Edit tab, a footage clip (Edit layout) | Cut, Crossfade, Dip to black, Dip to white, Wipe, Slide; 0.2–2 s. Centred on the cut: the clip before plays on for half of it and this clip starts half of it early, so nothing else moves. The sound crossfades too. A small bow-tie marks the cut |
+| **Clip speed** | Edit tab, a footage clip (Edit layout) | 0.25x–4x. The clip gets shorter or longer; with magnetic on, what comes after moves with it. A clip that isn't at 1x can't be trimmed or cut until it is back at 1x. Graphics off plays such a clip at normal speed (the live preview and export use its speed) |
+| **Colour presets** | Color tab | Natural, Warm, Cool, Teal & orange, Vintage fade, Moody, Punchy, Black & white |
+| **Colour wheels** | Color tab | Shadows (lift), Midtones (gamma), Highlights (gain): drag toward a colour; double-click to centre |
+| **Curves** | Color tab | Master, Red, Green, Blue; click to add a point, drag it, double-click to remove; a smooth curve that never overshoots |
+| **LUT** | Color tab | Import a `.cube` 3D LUT, with a Mix slider. SVG filters can't apply a 3D table, so it is fitted as three channel curves (its grey axis) plus a 3 × 3 colour matrix: very close for most looks, not exact for LUTs that remap single hues |
+| **Redo** | Timeline toolbar, **Ctrl+Shift+Z** / **Ctrl+Y** | Undo (**Ctrl+Z**) keeps what it took back, so Redo can put it back until a new change is made |
+| **Snapping** | Timeline toolbar (**S**), on by default | A dragged edge jumps to clip edges, the playhead, markers and shown beats within 8 px (the outline turns blue); the cut tool snaps to the playhead, markers and beats |
+
+Colour tools and transitions work on the Edit layout's footage cuts; Testimonial and Alumni videos (one continuous source) are graded and transitioned by the AI editor.
+
+#### Second batch: everything else from OpenReel that fits
+
+| Feature | Where | How it works |
+|---|---|---|
+| **Add menu** | Timeline toolbar, **+ Add** | Adds at the playhead for 3 s: **Text** (title, subtitle, label in a box, gradient headline, outlined, typewriter), **Shape** (rectangle, circle, arrow, star, polygon, line), **Emoji / sticker** (40), **Image or SVG** (any image in the project, `.svg` included), **Background** (gradient, mesh, radial, dots, grid, stripes, solid), **Captions from .srt** |
+| **Elements** | V2, edited in the Edit tab | Saved in the props as `elements` (`remotion/src/elements.tsx`), on every layout (Edit, Testimonial, AlumniStory). Text: font, size, weight, colour, align, italic, uppercase, letter spacing, line height, outline, shadow, gradient fill, box behind. Shape: fill, outline, corner radius, points / sides. Image: tint (one colour, for icons and logos), fit. Background: type, up to 5 colours, angle. All: position, size, scale, rotation, 3D tilt / turn, opacity, blend mode, layer (bring forward / send back). Trim, cut and delete like any clip |
+| **Text animations** | Edit tab → Animation | 21 in (fade, slide ×4, zoom in / out, pop, bounce, elastic, spin, flip, blur in, drop, rise, swing, wipe, typewriter, letter by letter, word by word, glitch), the same out (except the text-only reveals), and while on screen (pulse, float, wave, shake, spin, glow) |
+| **Keyframes** | Edit tab, any element or clip | Add at the playhead; each keyframe holds position, scale, rotation and opacity, with one of 22 easing curves; select one to change it |
+| **Video effects & transform** | Edit tab, footage, B-roll and graphics | Rotation, 3D tilt / turn, crop (each side), blur, sharpen, glow, chroma key (green / blue screen), 17 blend modes; saved in the clip's `fx` (`remotion/src/effects.tsx`) |
+| **Sound effects** | Edit tab, Voice / Music / A2 sound | Noise reduction, bass / mids / treble EQ, compressor, reverb, delay (echo), chorus, flanger, distortion, pan. The bridge renders them with ffmpeg into `work/afx/*.wav` (`voiceAfxFiles` / `voiceAfxFile`, `music.afxFile`, `sounds[].afxFile`) and the preview and export play that copy. The Voice setting covers the whole voice |
+| **Second audio track (A2)** | Drop audio (or a video's sound) on A2 | `sounds`: placed anywhere at full length; volume, fades, effects, trim, cut, delete |
+| **Hue & lightness** | Color tab | Hue shift (−180°…180°) and lightness, with the other light and colour sliders |
+| **Captions** | Edit tab on a caption; Add → Captions from .srt | Import `.srt` / `.vtt` (replace or add); **Karaoke**: words light up as they are spoken, in a colour you pick (Edit layout); edit any caption's words in its Text box |
+| **More export formats** | Export → More formats | MP4 H.264 / H.265, WebM VP9 / VP8 / AV1, MOV ProRes (Proxy, LT, Standard, HQ, 4444), GIF, audio only (MP3, WAV, AAC), image sequences (PNG, JPEG); resolution (4K, 1440p, 1080p, 720p, 480p), quality (CRF) or bitrate, frame rate (24–60). Saved as `out/<name> - <format>.<ext>` |
+| **Project file** | Export → Project file | Download the whole edit as `<name>.studio.json`, or load one back (Undo puts the old edit back) |
+
+Not added (they don't fit this editor): OpenReel's WebGPU / WebCodecs engine, unlimited track types (ours are V2 / V1 / CC / A1 / A2 because the render reads fixed lists), AI upscaling shaders, screen recording, its image editor, desktop / Android apps and live collaboration. HSL per colour range (change only the reds, say) is not possible with the SVG colour filters the render uses, so only the whole-picture hue and lightness were added. Karaoke captions work in the Edit layout; Testimonial / Alumni captions keep their own style.
 
 ### AI editor (chat panel)
 - Type answers, approvals or changes in plain words, for example *"at 0:24 move the card to the left"*. **Enter** sends; **Shift+Enter** starts a new line.
@@ -384,7 +423,7 @@ All routes are under `http://127.0.0.1:4317/api` and need the `X-Editor-Token` h
 | `GET /auth/status` · `POST /auth/login` · `GET /auth/login` · `POST /auth/code` · `POST /auth/cancel` · `POST /auth/logout` | Claude sign-in for the editor |
 | `GET /projects` · `POST /projects` | List or create projects |
 | `GET /p/detail?id=` | Steps, files, brief and plan for one video |
-| `GET /p/timeline?id=` | The render props behind the timeline (`work/edit.json`, `work/promo.json` or `work/testimonial.json`) and which composition renders them |
+| `GET /p/timeline?id=` | The render props behind the timeline (`work/edit.json`, `work/promo.json`, `work/testimonial.json` or `work/alumni.json`) and which composition renders them |
 | `GET /p/chat?id=` · `GET /p/stream?id=` | Chat history, and live updates (server-sent events) |
 | `POST /p/message?id=` · `POST /p/stop?id=` · `POST /p/new-chat?id=` | Send a message, stop the job, start a new conversation |
 | `POST /p/upload?id=&name=` · `POST /p/add-local?id=` | Add raw footage |
@@ -392,7 +431,14 @@ All routes are under `http://127.0.0.1:4317/api` and need the `X-Editor-Token` h
 | `POST /open-folder` `{path?, title?}` | Show the Windows folder window (or use a typed path) and open that folder as a project |
 | `POST /projects/remove` `{id}` | Take a project added from another folder off the list (removes only its link) |
 | `POST /p/timeline-add?id=` `{path, track: V1\|V2\|A1, at, magnetic}` · `POST /p/timeline-undo?id=` | Add a dropped file to `work/edit.json` (backup first), and undo the last change |
-| `POST /p/timeline-edit?id=` `{op: split\|delete, key, index, at?, magnetic?}` · `{op: trim, key, index, edge: start\|end, to, magnetic}` · `{op: delete-many, items: [{key, index}], magnetic}` | Cut a footage or B-roll clip in two, drag a clip's edge (trim), remove a clip, or remove several in one step (ripple when magnetic) |
+| `POST /p/timeline-edit?id=` `{op: split\|delete, key, index, at?, magnetic?}` · `{op: trim, key, index, edge: start\|end, to, magnetic}` · `{op: speed, key: segments, index, to: 0.25–4, magnetic}` · `{op: delete-many, items: [{key, index}], magnetic}` · `{op: set, key, index, sets}` | Cut a footage or B-roll clip in two, drag a clip's edge (trim), change a footage clip's speed, remove a clip, remove several in one step (ripple when magnetic), or change values from the Edit / Color tabs (volume, fades, transition, grade incl. wheels / curves / lut) |
+| `POST /p/timeline-redo?id=` | Put back what the last Undo took back |
+| `GET /p/audio-info?id=&path=` | A sound file's waveform peaks and (music) tempo and beats; `state: running` means ask again |
+| `POST /p/element-add?id=` `{el}` | Add a text, shape, image / SVG, emoji or background element (checked and clamped) |
+| `POST /p/captions-set?id=` `{captions?, mode: replace\|add, karaoke?: {on, color}}` | Import captions (.srt parsed on the page) and switch karaoke captions |
+| `GET /p/afx-status?id=` | Whether sound-effect copies are still being made (`running`, `error`) |
+| `GET /p/project-file?id=` · `POST /p/project-import?id=` `{bundle}` | The edit as one JSON file, and loading one back |
+| `POST /p/export?id=` `{mode: custom, opts: {format, res, crf?, bitrate?, fps?}}` | Export in another format (see More formats) |
 | `POST /p/timeline-keep?id=` `{keeps: [[start, end], …], magnetic}` | The Silence remover's result: trim the footage cuts to the parts kept (timeline seconds) |
 | `POST /p/timeline-footage?id=` · `GET` | Join the timeline's footage cuts into one video for the Silence remover, and poll it |
 | `GET /p/sound16k?id=&path=&start=&end=` | A file's sound (or part of it) as 16 kHz mono floats, for Whisper |

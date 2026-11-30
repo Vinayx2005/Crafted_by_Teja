@@ -185,7 +185,9 @@ function Frame({ email, orgs, children }: { email: string; orgs: Org[]; children
       )}
 
       <div className="flex-1 min-w-0 flex flex-col">
-        <header className="h-14 shrink-0 border-b border-st-line flex items-center gap-2 px-3 md:px-6">
+        {/* The Video Editor uses the whole height on a computer: no top bar there (on phones and tablets it
+            stays, as it holds the menu button). */}
+        <header className={`h-14 shrink-0 border-b border-st-line flex items-center gap-2 px-3 md:px-6 ${section === 'video' ? 'lg:hidden' : ''}`}>
           <button onClick={() => setDrawer(true)} aria-label="Open menu" className="lg:hidden p-2 -ml-1 rounded-lg text-st-ink hover:bg-st-surface"><Menu size={20} /></button>
           <span className="lg:hidden font-semibold text-sm tracking-tight mr-1">Content Studio</span>
           <span className="hidden sm:block text-sm text-st-mute truncate max-w-[10rem]" title="Organisation">{org?.name}</span>
