@@ -316,6 +316,7 @@ function previewHtml() {
 }
 
 let starts = {};
+let shownFrom = 0, shownTo = 0; // pages on screen in the preview
 let picked = null; // page chosen in the jump list, kept selected while it is on screen
 let previewVersion = 0;
 function mountPreview(goTo) {
@@ -323,6 +324,7 @@ function mountPreview(goTo) {
   bookView = new BookView(stage, (at, total) => {
     // In a two-page spread both `at` and `at + 1` are showing.
     const last = bookView?.flip?.getOrientation?.() === 'landscape' && at > 0 && at < total - 1 ? at + 1 : at;
+    shownFrom = at; shownTo = last;
     $('#pvAt').textContent = `${last > at ? `${at + 1}–${last + 1}` : at + 1} / ${total}`;
     // Show what's open: the item just picked if it's visible, else the one the last visible page belongs to.
     const jump = $('#pvJump');
@@ -361,14 +363,14 @@ async function refresh(goTo) {
   const myWords = store.get('te_words', {});
   // names go in before translating, so a name is carried over as a name
   const flow = await Promise.all(chapters.map(async c => {
-    const html = fillHtml(c.html);
+    const html = fillHtml(c.html, true);
     return { ...c, title: fillText(c.title), html: tr.on && c.kind === 'chapter' ? await translateHtml(html, tr.from, tr.to, myWords) : html };
   }));
   if (my !== previewVersion || !bookView) return;
-  const out = await paginate(project.title, bookTagline(), flow, bookSettings());
+  const out = await paginate(project.title, bookTagline(true), flow, bookSettings(true));
   if (my !== previewVersion || !bookView) return;
   starts = out.starts;
-  lastPages = out.pages; lastFlow = flow;
+  lastPages = out.pages; lastFlow = flow.map(c => ({ ...c, html: unmark(c.html) }));
   fillJumpOptions();
   bookView.show(out.pages, s, goTo ? out.starts[goTo] ?? 0 : undefined);
   fillStartOptions();
@@ -443,25 +445,66 @@ function wordsRe(list, html) {
 const inText = (html, fn) => html.split(/(<[^>]*>|&lt;[^&<>\n]{1,60}?&gt;)/).map((part, i) => i % 2 ? part : fn(part)).join('');
 const inPlain = (text, fn) => text.split(/(<[^<>\n]{1,60}?>)/).map((part, i) => i % 2 ? part : fn(part)).join('');
 const customWords = () => (project.settings.words || []).filter(w => w.find.trim());
-function swapWords(str, html) {
-  const list = customWords().filter(w => w.to.trim());
+// The preview copy wraps every name / word in <span data-nm="…"> so the ‹ ›
+// buttons in the Names panel can find the pages it is on. Exports and the
+// published copy are made without the marks.
+const nmId = key => encodeURIComponent(key);
+const markSpan = (key, html) => `<span data-nm="${nmId(key)}">${html}</span>`;
+const unmark = html => (html || '').replace(/<span data-nm="[^"]*">([^<]*)<\/span>/g, '$1');
+function swapWords(str, html, mark) {
+  const list = customWords();
   const re = wordsRe(list.map(w => w.find.trim()), html); if (!re) return str;
-  const to = new Map(list.map(w => [(html ? esc(w.find.trim()) : w.find.trim()).toLowerCase(), w.to.trim()]));
-  const swap = t => t.replace(re, m => { const v = to.get(m.toLowerCase()); return v == null ? m : html ? esc(v) : v; });
+  const to = new Map(list.map(w => {
+    const f = w.find.trim();
+    return [(html ? esc(f) : f).toLowerCase(), { key: 'w:' + f.toLowerCase(), to: w.to.trim() }];
+  }));
+  const swap = t => t.replace(re, m => {
+    const w = to.get(m.toLowerCase()); if (!w) return m;
+    const out = w.to ? (html ? esc(w.to) : w.to) : m;
+    return mark ? markSpan(w.key, out) : out;
+  });
   return html ? inText(str, swap) : inPlain(str, swap);
 }
 
-const fillHtml = html => {
+const fillHtml = (html, mark) => {
   const names = project.settings.names || {};
-  return swapWords((html || '').replace(NAME_HTML, (m, k) => nameOf(names, k) ? esc(nameOf(names, k)) : m), true);
+  return swapWords((html || '').replace(NAME_HTML, (m, k) => {
+    const out = nameOf(names, k) ? esc(nameOf(names, k)) : m;
+    return mark ? markSpan('n:' + nameKey(k), out) : out;
+  }), true, mark);
 };
 const fillText = text => {
   const names = project.settings.names || {};
   return swapWords((text || '').replace(NAME_TEXT, (m, k) => nameOf(names, k) || m), false);
 };
-// what the book is made from, names filled in
-const bookSettings = () => ({ ...project.settings, backHtml: fillHtml(project.settings.backHtml) });
-const bookTagline = () => fillHtml(taglineHtml());
+// what the book is made from, names filled in (`mark` = for the preview)
+const bookSettings = mark => ({ ...project.settings, backHtml: fillHtml(project.settings.backHtml, mark) });
+const bookTagline = mark => fillHtml(taglineHtml(), mark);
+
+// every use of this name / word in the preview, as the page each one is on
+function usesOnPages(key) {
+  const re = new RegExp(`data-nm="${reEsc(nmId(key))}">\\s*[^<\\s]`, 'g');
+  return lastPages.flatMap((p, i) => Array((p.html || '').match(re)?.length || 0).fill(i));
+}
+const navAt = new Map(); // key → index of the use last jumped to
+// ‹ / › : step to the previous / next use, going round at the ends. If the
+// preview has been moved away, start from the pages now on screen instead.
+function jumpTo(key, dir) {
+  const uses = usesOnPages(key);
+  if (!uses.length) return notify('Not in the book preview');
+  let i = navAt.get(key);
+  if (i != null && i < uses.length && uses[i] >= shownFrom && uses[i] <= shownTo) i = (i + dir + uses.length) % uses.length;
+  else if (dir > 0) { i = uses.findIndex(p => p >= shownFrom); if (i < 0) i = 0; }
+  else { i = uses.findLastIndex(p => p <= shownTo); if (i < 0) i = uses.length - 1; }
+  navAt.set(key, i);
+  bookView?.go(uses[i]);
+  if (innerWidth < 900) document.querySelector('.mtabs [data-pane="preview"]')?.click();
+  let hi = $('#nmHi');
+  if (!hi) { hi = document.createElement('style'); hi.id = 'nmHi'; document.head.append(hi); }
+  hi.textContent = `#stage [data-nm="${nmId(key)}"] { background: rgba(250, 190, 0, .45); border-radius: 2px; box-shadow: 0 0 0 1px rgba(250, 190, 0, .6); }`;
+  const where = $(`[data-nmpos="${CSS.escape(key)}"]`);
+  if (where) where.textContent = `${i + 1}/${uses.length}`;
+}
 
 // every placeholder in reading order, with how often it appears
 function placeholders() {
@@ -495,18 +538,24 @@ function renderNames(focusLast) {
   const box = $('#namesBox'); if (!box) return;
   const list = placeholders(), names = project.settings.names || {};
   const words = project.settings.words || [];
+  const nav = (key, label, n) => `
+            <span class="nmnav">
+              <button class="btn sm icon" data-jump="${esc(key)}" data-dir="-1" title="Previous page with ${esc(label)}" aria-label="Previous page with ${esc(label)}">‹</button>
+              <span class="pos" data-nmpos="${esc(key)}" title="Times it appears">${n}×</span>
+              <button class="btn sm icon" data-jump="${esc(key)}" data-dir="1" title="Next page with ${esc(label)}" aria-label="Next page with ${esc(label)}">›</button>
+            </span>`;
   $('#namesCount').textContent = list.length + words.length ? ` (${list.length + words.length})` : '';
   const rows = [
     ...list.map(([k, label, n]) => `
         <tr>
-          <td><code>&lt;${esc(label)}&gt;</code>${n > 1 ? `<span class="uses">${n}×</span>` : ''}</td>
+          <td><div class="nm"><code>&lt;${esc(label)}&gt;</code>${nav('n:' + k, '<' + label + '>', n)}</div></td>
           <td><input class="in" data-name="${esc(k)}" value="${esc(names[k] || '')}" placeholder="Type a name" aria-label="Name for ${esc(label)}" maxlength="120"></td>
         </tr>`),
     ...words.map((w, i) => {
       const n = countWord(w.find.trim());
       return `
         <tr class="custom">
-          <td><code>${esc(w.find)}</code><span class="uses${n ? '' : ' none'}">${n ? `${n}×` : 'not found'}</span></td>
+          <td><div class="nm"><code>${esc(w.find)}</code>${n ? nav('w:' + w.find.trim().toLowerCase(), w.find, n) : '<span class="uses none">not found</span>'}</div></td>
           <td><span class="cw"><input class="in" data-word="${i}" value="${esc(w.to)}" placeholder="Replace with" aria-label="Replace ${esc(w.find)} with" maxlength="120"><button class="btn sm icon danger" data-unword="${i}" title="Remove this word" aria-label="Remove ${esc(w.find)}">✕</button></span></td>
         </tr>`;
     }),
@@ -520,8 +569,14 @@ function renderNames(focusLast) {
     <div class="name-add">
       <input class="in" id="wordNew" placeholder="Add a word from the story" aria-label="Word to replace" maxlength="60">
       <button class="btn sm" id="wordAdd">+ Add word</button>
-    </div>`;
+    </div>
+    ${rows.length ? `
+    <div class="names-apply">
+      <button class="btn primary" id="replaceAll">Replace all in manuscript</button>
+      <span>Writes the filled-in names and words into the chapters themselves. Empty rows are left as they are.</span>
+    </div>` : ''}`;
 
+  box.querySelectorAll('[data-jump]').forEach(b => b.onclick = () => jumpTo(b.dataset.jump, +b.dataset.dir));
   box.querySelectorAll('[data-name]').forEach(el => el.oninput = () => {
     const all = project.settings.names ||= {};
     if (el.value.trim()) all[el.dataset.name] = el.value; else delete all[el.dataset.name];
@@ -543,8 +598,60 @@ function renderNames(focusLast) {
     saveProject(); renderNames(true);
   };
   $('#wordAdd').onclick = add;
+  if ($('#replaceAll')) $('#replaceAll').onclick = () => replaceAll($('#replaceAll'));
   $('#wordNew').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
   if (focusLast) box.querySelector('tr.custom:last-child [data-word]')?.focus();
+}
+
+// "Replace all in manuscript": write every filled-in name / word into the
+// chapters for good (titles, text, tagline, back cover). Those rows then leave
+// the list; empty rows and their <Name> placeholders stay as they are.
+async function replaceAll(btn) {
+  await flushAll();
+  const s = project.settings, names = s.names || {};
+  const doneNames = placeholders().filter(([k]) => (names[k] || '').trim());
+  const doneWords = customWords().filter(w => w.to.trim());
+  const total = doneNames.reduce((n, x) => n + x[2], 0) + doneWords.reduce((n, w) => n + countWord(w.find.trim()), 0);
+  if (!total) return notify('Type a name or a replacement first');
+  const what = [...doneNames.map(x => `<${x[1]}> → ${names[x[0]].trim()}`), ...doneWords.map(w => `${w.find} → ${w.to.trim()}`)];
+  if (!await confirmBox(`Replace ${total} ${total === 1 ? 'place' : 'places'} in the manuscript?`,
+    `${what.join(', ')}. This changes the chapter text itself and cannot be undone.`, 'Replace all', 'REPLACE')) return;
+
+  btn.disabled = true; btn.textContent = 'Replacing…';
+  // a hidden editor turns the new text back into the same html the chapter editor saves
+  const box = document.createElement('div');
+  box.style.cssText = 'position:absolute;left:-20000px;top:0;visibility:hidden';
+  document.body.append(box);
+  const q = new Quill(box);
+  const sameDelta = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const changed = [];
+  for (const c of chapters) {
+    if (c.kind !== 'chapter') continue;
+    const title = fillText(c.title);
+    let delta = c.delta, html = c.html;
+    if (delta?.ops) {
+      delta = { ops: delta.ops.map(op => typeof op.insert === 'string' ? { ...op, insert: fillText(op.insert) } : op) };
+      if (!sameDelta(delta, c.delta)) { q.setContents(delta, 'silent'); html = q.getSemanticHTML().replace(/&nbsp;/g, ' '); }
+    } else html = fillHtml(c.html);
+    if (title !== c.title || html !== c.html || !sameDelta(delta, c.delta)) changed.push({ c, title, delta, html });
+  }
+  box.remove();
+
+  const now = nowIso();
+  const res = await track(Promise.all(changed.map(x =>
+    sb.from('chapters').update({ title: x.title, delta: x.delta, html: x.html, updated_at: now }).eq('id', x.c.id))));
+  const err = res.find(r => r.error)?.error;
+  // keep whatever did save, even if some chapter failed
+  changed.forEach((x, i) => { if (!res[i].error) Object.assign(x.c, { title: x.title, delta: x.delta, html: x.html, updated_at: now }); });
+  if (err) { failed('Replacing', err); btn.disabled = false; btn.textContent = 'Replace all in manuscript'; return; }
+
+  if (taglineHtml()) { s.taglineHtml = fillHtml(taglineHtml()); delete s.tagline; }
+  if (s.backHtml) s.backHtml = fillHtml(s.backHtml);
+  for (const [k] of doneNames) delete names[k];
+  s.words = (s.words || []).filter(w => !doneWords.includes(w));
+  saveProject(); await flushAll();
+  notify(`Replaced in ${changed.length} ${changed.length === 1 ? 'chapter' : 'chapters'}`);
+  route(); // redraw the book page from the new text
 }
 
 // ---------- project view ----------
