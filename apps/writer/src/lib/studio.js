@@ -359,11 +359,13 @@ async function refresh(goTo) {
   const my = ++previewVersion, s = project.settings, tr = s.translate;
   $('#pvBusy')?.classList.add('on');
   const myWords = store.get('te_words', {});
-  const flow = await Promise.all(chapters.map(async c => ({
-    ...c, html: tr.on && c.kind === 'chapter' ? await translateHtml(c.html, tr.from, tr.to, myWords) : c.html,
-  })));
+  // names go in before translating, so a name is carried over as a name
+  const flow = await Promise.all(chapters.map(async c => {
+    const html = fillHtml(c.html);
+    return { ...c, title: fillText(c.title), html: tr.on && c.kind === 'chapter' ? await translateHtml(html, tr.from, tr.to, myWords) : html };
+  }));
   if (my !== previewVersion || !bookView) return;
-  const out = await paginate(project.title, taglineHtml(), flow, s);
+  const out = await paginate(project.title, bookTagline(), flow, bookSettings());
   if (my !== previewVersion || !bookView) return;
   starts = out.starts;
   lastPages = out.pages; lastFlow = flow;
@@ -419,6 +421,132 @@ const taglineHtml = () => {
   return s.taglineHtml ?? (s.tagline ? `<p>${esc(s.tagline)}</p>` : '');
 };
 
+// ---------- names: <Name> placeholders, filled in once for the whole book ----------
+// Typing <Hero> in a chapter stores it as &lt;Hero&gt; in the html (titles keep
+// the raw text). The Names panel lists every one; the book, exports and the
+// published copy show the filled-in name, and an empty one stays as <Hero>.
+// The author can also add any word of their own (settings.words) to swap out.
+const NAME_HTML = /&lt;([^&<>\n]{1,60}?)&gt;/g, NAME_TEXT = /<([^<>\n]{1,60}?)>/g;
+// <Hero>, <hero> and < Hero > are the same name
+const nameKey = raw => raw.trim().replace(/\s+/g, ' ').toLowerCase();
+const nameOf = (names, raw) => (names[nameKey(raw)] || '').trim();
+
+// Custom words match whole words only, any case. `html` = match the escaped form.
+const reEsc = x => x.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const EDGE = '[\\p{L}\\p{N}\\p{M}_]'; // letters incl. Indic vowel signs
+function wordsRe(list, html) {
+  if (!list.length) return null;
+  const alts = list.map(w => reEsc(html ? esc(w) : w)).sort((x, y) => y.length - x.length);
+  return new RegExp(`(?<!${EDGE})(?:${alts.join('|')})(?!${EDGE})`, 'giu');
+}
+// only plain text: never inside a tag, never inside a <Name> placeholder
+const inText = (html, fn) => html.split(/(<[^>]*>|&lt;[^&<>\n]{1,60}?&gt;)/).map((part, i) => i % 2 ? part : fn(part)).join('');
+const inPlain = (text, fn) => text.split(/(<[^<>\n]{1,60}?>)/).map((part, i) => i % 2 ? part : fn(part)).join('');
+const customWords = () => (project.settings.words || []).filter(w => w.find.trim());
+function swapWords(str, html) {
+  const list = customWords().filter(w => w.to.trim());
+  const re = wordsRe(list.map(w => w.find.trim()), html); if (!re) return str;
+  const to = new Map(list.map(w => [(html ? esc(w.find.trim()) : w.find.trim()).toLowerCase(), w.to.trim()]));
+  const swap = t => t.replace(re, m => { const v = to.get(m.toLowerCase()); return v == null ? m : html ? esc(v) : v; });
+  return html ? inText(str, swap) : inPlain(str, swap);
+}
+
+const fillHtml = html => {
+  const names = project.settings.names || {};
+  return swapWords((html || '').replace(NAME_HTML, (m, k) => nameOf(names, k) ? esc(nameOf(names, k)) : m), true);
+};
+const fillText = text => {
+  const names = project.settings.names || {};
+  return swapWords((text || '').replace(NAME_TEXT, (m, k) => nameOf(names, k) || m), false);
+};
+// what the book is made from, names filled in
+const bookSettings = () => ({ ...project.settings, backHtml: fillHtml(project.settings.backHtml) });
+const bookTagline = () => fillHtml(taglineHtml());
+
+// every placeholder in reading order, with how often it appears
+function placeholders() {
+  const found = new Map();
+  const add = raw => {
+    const k = nameKey(raw); if (!k) return;
+    const f = found.get(k) || { label: raw.trim().replace(/\s+/g, ' '), n: 0 };
+    f.n++; found.set(k, f);
+  };
+  for (const m of taglineHtml().matchAll(NAME_HTML)) add(m[1]);
+  for (const c of chapters) {
+    for (const m of (c.title || '').matchAll(NAME_TEXT)) add(m[1]);
+    for (const m of (c.html || '').matchAll(NAME_HTML)) add(m[1]);
+  }
+  for (const m of (project.settings.backHtml || '').matchAll(NAME_HTML)) add(m[1]);
+  return [...found].map(([k, f]) => [k, f.label, f.n]);
+}
+
+// how many times a custom word appears in the whole book (text only, whole words)
+function countWord(word) {
+  const reH = wordsRe([word], true), reT = wordsRe([word], false);
+  let n = 0;
+  const inHtml = html => inText(html || '', t => { n += (t.match(reH) || []).length; return t; });
+  inHtml(taglineHtml());
+  for (const c of chapters) { inPlain(c.title || '', t => { n += (t.match(reT) || []).length; return t; }); inHtml(c.html); }
+  inHtml(project.settings.backHtml);
+  return n;
+}
+
+function renderNames(focusLast) {
+  const box = $('#namesBox'); if (!box) return;
+  const list = placeholders(), names = project.settings.names || {};
+  const words = project.settings.words || [];
+  $('#namesCount').textContent = list.length + words.length ? ` (${list.length + words.length})` : '';
+  const rows = [
+    ...list.map(([k, label, n]) => `
+        <tr>
+          <td><code>&lt;${esc(label)}&gt;</code>${n > 1 ? `<span class="uses">${n}×</span>` : ''}</td>
+          <td><input class="in" data-name="${esc(k)}" value="${esc(names[k] || '')}" placeholder="Type a name" aria-label="Name for ${esc(label)}" maxlength="120"></td>
+        </tr>`),
+    ...words.map((w, i) => {
+      const n = countWord(w.find.trim());
+      return `
+        <tr class="custom">
+          <td><code>${esc(w.find)}</code><span class="uses${n ? '' : ' none'}">${n ? `${n}×` : 'not found'}</span></td>
+          <td><span class="cw"><input class="in" data-word="${i}" value="${esc(w.to)}" placeholder="Replace with" aria-label="Replace ${esc(w.find)} with" maxlength="120"><button class="btn sm icon danger" data-unword="${i}" title="Remove this word" aria-label="Remove ${esc(w.find)}">✕</button></span></td>
+        </tr>`;
+    }),
+  ];
+  box.innerHTML = `
+    ${rows.length ? `
+    <table class="names">
+      <thead><tr><th>In the story</th><th>Shows as</th></tr></thead>
+      <tbody>${rows.join('')}</tbody>
+    </table>` : '<p class="trash-empty">Write a name in angle brackets anywhere in the story, like <code>&lt;Hero&gt;</code>, and it shows up here to fill in once for the whole book.</p>'}
+    <div class="name-add">
+      <input class="in" id="wordNew" placeholder="Add a word from the story" aria-label="Word to replace" maxlength="60">
+      <button class="btn sm" id="wordAdd">+ Add word</button>
+    </div>`;
+
+  box.querySelectorAll('[data-name]').forEach(el => el.oninput = () => {
+    const all = project.settings.names ||= {};
+    if (el.value.trim()) all[el.dataset.name] = el.value; else delete all[el.dataset.name];
+    saveProject(); refreshSoon();
+  });
+  box.querySelectorAll('[data-word]').forEach(el => el.oninput = () => {
+    words[+el.dataset.word].to = el.value;
+    saveProject(); refreshSoon();
+  });
+  box.querySelectorAll('[data-unword]').forEach(b => b.onclick = () => {
+    words.splice(+b.dataset.unword, 1);
+    saveProject(); renderNames(); refreshSoon();
+  });
+  const add = () => {
+    const find = $('#wordNew').value.trim().replace(/\s+/g, ' ');
+    if (!find) return $('#wordNew').focus();
+    if (words.some(w => w.find.trim().toLowerCase() === find.toLowerCase())) return notify(`“${find}” is already in the list`);
+    (project.settings.words ||= []).push({ find, to: '' });
+    saveProject(); renderNames(true);
+  };
+  $('#wordAdd').onclick = add;
+  $('#wordNew').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); add(); } };
+  if (focusLast) box.querySelector('tr.custom:last-child [data-word]')?.focus();
+}
+
 // ---------- project view ----------
 function projectView() {
   crumbs();
@@ -452,6 +580,11 @@ function projectView() {
             <button class="btn sm primary" id="addChapter">+ Chapter</button>
           </div>
           <ul class="chapters" id="chList"></ul>
+        </details>
+
+        <details class="panel"${placeholders().length || project.settings.words?.length ? ' open' : ''}>
+          <summary><span>Names<span id="namesCount"></span></span></summary>
+          <div class="pb" id="namesBox"></div>
         </details>
 
         <details class="panel">
@@ -499,7 +632,7 @@ function projectView() {
         </details>
 
         <details class="panel">
-          <summary>Deleted chapters<span id="trashCount"></span></summary>
+          <summary><span>Deleted chapters<span id="trashCount"></span></span></summary>
           <div id="trashBox"></div>
         </details>
       </aside>
@@ -549,6 +682,7 @@ function projectView() {
   $('#addBlank').onclick = () => addItem('blank');
   view.querySelectorAll('[data-export]').forEach(b => b.onclick = () => doExport(b.dataset.export, b));
   renderChapterList();
+  renderNames();
   renderTrash();
   mountPreview();
 }
@@ -800,10 +934,9 @@ async function publish(btn) {
   try {
     await flushAll();
     await refresh();
-    const s = project.settings;
     const book = {
-      settings: s,
-      tagline: taglineHtml(),
+      settings: bookSettings(),
+      tagline: bookTagline(),
       chapters: lastFlow.map(c => ({ id: c.id, kind: c.kind, title: c.title, html: c.html })),
     };
     const now = nowIso();
@@ -826,7 +959,7 @@ async function doExport(kind, btn) {
   const label = btn.textContent; btn.textContent = 'Preparing…';
   try {
     if (!lastPages.length) await refresh();
-    const { title, settings: s } = project, tagline = taglineHtml();
+    const { title } = project, s = bookSettings(), tagline = bookTagline();
     if (kind === 'pdf') exportPdf(title, lastPages, s);
     if (kind === 'doc') exportDoc(title, tagline, lastFlow, s);
     if (kind === 'docx') await exportDocx(title, tagline, lastFlow, s);

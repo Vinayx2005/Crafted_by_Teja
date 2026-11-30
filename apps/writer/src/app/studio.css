@@ -113,6 +113,20 @@
   #trashBox .chapters li { cursor: default; }
   #trashBox .t { min-width: 0; }
   .trash-empty { margin: 0; padding: 12px 14px; font-size: 13px; color: var(--muted); }
+  #namesBox .trash-empty { padding: 0; }
+  .names { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .names th { text-align: left; font-size: 11px; font-weight: 500; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; padding: 0 0 6px; }
+  .names td { padding: 4px 0; vertical-align: middle; border-top: 1px solid var(--border); }
+  .names td:first-child { width: 42%; padding-right: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 0; }
+  .names td .in { width: 100%; box-sizing: border-box; }
+  .names code, #namesBox code { font: 500 12px ui-monospace, Consolas, monospace; background: var(--panel2); border: 1px solid var(--border); border-radius: 5px; padding: 2px 6px; }
+  .names .uses { margin-left: 6px; font-size: 11px; color: var(--muted); }
+  .names .uses.none { color: var(--danger, #e5484d); }
+  .names tr.custom code { border-style: dashed; }
+  .names .cw { display: flex; gap: 6px; align-items: center; }
+  .names .cw .in { flex: 1; }
+  .name-add { display: flex; gap: 8px; align-items: center; }
+  .name-add .in { flex: 1; min-width: 0; }
   .chapters .grip { flex: none; cursor: grab; color: var(--faint); font-size: 15px; line-height: 1; padding: 4px 2px; touch-action: none; user-select: none; }
   .chapters .grip:hover { color: var(--text); }
   .chapters.sorting, .chapters.sorting * { cursor: grabbing; user-select: none; }
