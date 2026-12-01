@@ -197,7 +197,7 @@
   .ql-editor p { margin: 0 0 var(--ps); }
   /* chapter editor lines are as wide as the A5 page's text, so the ruler's cm and the line breaks match the book */
   .ed-wrap { position: relative; }
-  .ed-wrap .ql-editor { max-width: calc(439px + 52px); margin: 0 auto; position: relative; }
+  .ed-wrap .ql-editor { max-width: calc(439px + 52px); margin: 0; position: relative; }
 
   /* indent ruler (Google Docs style) */
   .ruler { position: relative; height: 26px; flex: none; background: var(--panel); border-bottom: 1px solid var(--border); user-select: none; touch-action: none; }
