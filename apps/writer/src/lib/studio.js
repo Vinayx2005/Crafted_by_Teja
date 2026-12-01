@@ -1262,7 +1262,7 @@ async function indentAllLike(quill, ch, kind, attrs) {
 // Google Docs style ruler above the editor. ▼ left indent (the ■ above it is
 // the first line), ▼ on the right = right indent. Drag them; they apply to the
 // paragraphs the cursor / selection is in. Measured in cm from the text edge.
-const PX_CM = 96 / 2.54, TEXT_W = 439; // the A5 page's text width in px (book.css)
+const PX_CM = 96 / 2.54; // CSS cm, so the ruler matches the indents on the page
 const MIN_LINE = 1.5;                 // cm of text that must stay between the indents
 function indentRuler(quill, ch) {
   const ruler = document.createElement('div');
