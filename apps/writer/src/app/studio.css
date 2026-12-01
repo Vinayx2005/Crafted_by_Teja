@@ -196,7 +196,9 @@
   }
   .ql-editor p { margin: 0 0 var(--ps); }
   .ed-wrap { position: relative; }
-  .ed-wrap .ql-editor { position: relative; }
+  /* the editor is the scroller: an opaque background and its own layer let the GPU
+     scroll it without repainting the text every frame (matters at 125%/150% zoom) */
+  .ed-wrap .ql-editor { position: relative; background: var(--bg); will-change: scroll-position; overscroll-behavior: contain; }
 
   /* indent ruler (Google Docs style) */
   .ruler { position: relative; height: 26px; flex: none; background: var(--panel); border-bottom: 1px solid var(--border); user-select: none; touch-action: none; }

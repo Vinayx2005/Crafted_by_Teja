@@ -1193,15 +1193,27 @@ function sizeBox(quill) {
 // ---------- dialogue lines: "Name: …" ----------
 const DIALOGUE = /^\s*\p{L}[\p{L}\p{M}\p{N} .'’-]{0,30}:/u;
 const isDialogue = t => DIALOGUE.test(t);
-// What a line is, for "apply to all lines like this one": 'dialogue', 'para'
-// (an ordinary paragraph) or null (heading, list, quote, empty, image only).
+// What a line is, for "apply to all lines like this one": 'underline' (all its
+// text underlined), 'dialogue', 'para' (an ordinary paragraph) or null
+// (heading, list, quote, empty, image only).
 const BLOCKS = ['header', 'list', 'blockquote', 'code-block'];
-function lineKind(text, attrs = {}) {
+function lineKind(text, attrs = {}, underlined = false) {
   if (BLOCKS.some(b => attrs[b])) return null;
   if (!text.replace(/￼/g, '').trim()) return null;
+  if (underlined) return 'underline';
   return isDialogue(text) ? 'dialogue' : 'para';
 }
-const KIND_LABEL = { dialogue: ['dialogue line', 'dialogue lines'], para: ['paragraph', 'paragraphs'] };
+// every bit of visible text in these ops is underlined
+const allUnderlined = ops => {
+  const text = ops.filter(o => typeof o.insert === 'string' && o.insert.trim());
+  return text.length > 0 && text.every(o => o.attributes?.underline);
+};
+// kind of a line in a live editor
+const editorLineKind = (quill, line, i = quill.getIndex(line)) => {
+  const len = line.length() - 1;
+  return lineKind(quill.getText(i, len), line.formats(), allUnderlined(quill.getContents(i, len).ops));
+};
+const KIND_LABEL = { underline: ['underlined line', 'underlined lines'], dialogue: ['dialogue line', 'dialogue lines'], para: ['paragraph', 'paragraphs'] };
 let hiddenQuill = null;
 // html exactly as the chapter editor would save it for this delta
 function deltaHtml(delta) {
@@ -1220,21 +1232,23 @@ async function indentAllLike(quill, ch, kind, attrs) {
   let lines = 0;
   for (const line of quill.getLines(0, quill.getLength())) {
     const i = quill.getIndex(line);
-    if (lineKind(quill.getText(i, line.length() - 1), line.formats()) === kind) { quill.formatLine(i, 1, attrs, 'user'); lines++; }
+    if (editorLineKind(quill, line, i) === kind) { quill.formatLine(i, 1, attrs, 'user'); lines++; }
   }
   const Delta = Quill.import('delta');
   const changed = [];
   for (const c of chapters) {
     if (c.id === ch.id || c.kind !== 'chapter' || !c.delta?.ops) continue;
     const out = new Delta();
-    let text = '', hits = 0;
+    let text = '', hits = 0, lineOps = [];
     for (const op of c.delta.ops) {
       if (typeof op.insert !== 'string') { out.insert(op.insert, op.attributes); text += '\uFFFC'; continue; }
       for (const part of op.insert.split(/(\n)/)) {
         if (!part) continue;
-        if (part !== '\n') { out.insert(part, op.attributes); text += part; continue; }
+        if (part !== '\n') { out.insert(part, op.attributes); text += part; lineOps.push({ insert: part, attributes: op.attributes }); continue; }
         let a = op.attributes;
-        if (lineKind(text, op.attributes || {}) === kind) {
+        const u = allUnderlined(lineOps);
+        lineOps = [];
+        if (lineKind(text, op.attributes || {}, u) === kind) {
           hits++;
           a = { ...(a || {}) };
           for (const [k, v] of Object.entries(attrs)) { if (v) a[k] = v; else delete a[k]; }
@@ -1312,11 +1326,12 @@ function indentRuler(quill, ch) {
   let drag = null, lastMarker = null;
   // An indent set on a dialogue line ("Nani: …") goes to every dialogue line
   // in the book; one set on an ordinary paragraph goes to every ordinary
-  // paragraph. Headings, lists and quotes change on their own.
+  // paragraph; one set on an underlined line goes to every underlined line.
+  // Headings, lists and quotes change on their own.
   const kindHere = () => {
     if (!range) return null;
     const [line, off] = quill.getLine(range.index);
-    return line ? lineKind(quill.getText(range.index - off, line.length() - 1), line.formats()) : null;
+    return line ? editorLineKind(quill, line, range.index - off) : null;
   };
   const applyIndent = attrs => {
     const kind = kindHere();
