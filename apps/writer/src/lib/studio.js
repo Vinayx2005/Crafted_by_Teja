@@ -1076,7 +1076,8 @@ async function doExport(kind, btn) {
 
 // ---------- chapter editor ----------
 const SIZES = ['8pt', '9pt', '10pt', '11pt', '12pt', '14pt', '16pt', '18pt', '20pt', '24pt', '28pt', '36pt'];
-const SPACINGS = ['1', '1.15', '1.5', '2', '2.5', '3'];
+const SPACINGS = ['1', '1.15', '1.5', '1.75', '2', '2.5', '3'];
+const MIN_SIZE = 4, MAX_SIZE = 96;
 let quillReady = false;
 function setupQuill() {
   if (quillReady) return;
@@ -1087,7 +1088,20 @@ function setupQuill() {
     value(node) { const v = (node.style.fontFamily || '').split(',')[0].replace(/["']/g, '').trim(); return this.canAdd(node, v) ? v : ''; }
   }
   Quill.register(new FontStyle('font', 'font-family', { scope: P.Scope.INLINE, whitelist: FONTS }), true);
-  const Size = Quill.import('attributors/style/size'); Size.whitelist = SIZES; Quill.register(Size, true);
+  // Any size the writer types, in points (4–96, halves allowed). Pasted px sizes
+  // from Docs/Word are still dropped, as before.
+  class SizeStyle extends P.StyleAttributor {
+    canAdd(node, v) { const n = parseFloat(v); return /^\d{1,2}(\.5)?pt$/.test(v) && n >= MIN_SIZE && n <= MAX_SIZE; }
+  }
+  Quill.register(new SizeStyle('size', 'font-size', { scope: P.Scope.INLINE }), true);
+  // Paragraph indents from the ruler, in cm: left, right and first line
+  // (first line may be negative = hanging indent).
+  class CmStyle extends P.StyleAttributor {
+    canAdd(node, v) { return /^-?\d{1,2}(\.\d{1,2})?cm$/.test(v); }
+  }
+  Quill.register(new CmStyle('indl', 'margin-left', { scope: P.Scope.BLOCK }), true);
+  Quill.register(new CmStyle('indr', 'margin-right', { scope: P.Scope.BLOCK }), true);
+  Quill.register(new CmStyle('indf', 'text-indent', { scope: P.Scope.BLOCK }), true);
   // No alignment = justify (the book default), so the "unset" option shows the justify icon.
   const Align = Quill.import('attributors/style/align'); Align.whitelist = ['left', 'center', 'right']; Quill.register(Align, true);
   const icons = Quill.import('ui/icons');
@@ -1097,10 +1111,8 @@ function setupQuill() {
 
   const css = [
     `.ql-snow .ql-picker.ql-font .ql-picker-label::before, .ql-snow .ql-picker.ql-font .ql-picker-item::before { content: "Book font"; }`,
-    `.ql-snow .ql-picker.ql-size .ql-picker-label::before, .ql-snow .ql-picker.ql-size .ql-picker-item::before { content: "Size"; }`,
     `.ql-snow .ql-picker.ql-lineheight .ql-picker-label::before, .ql-snow .ql-picker.ql-lineheight .ql-picker-item::before { content: "Spacing"; }`,
     ...FONTS.map(f => `.ql-snow .ql-picker.ql-font [data-value="${f}"]::before { content: "${f}"; font-family: "${f}"; }`),
-    ...SIZES.map(z => `.ql-snow .ql-picker.ql-size [data-value="${z}"]::before { content: "${z}"; }`),
     ...SPACINGS.map(z => `.ql-snow .ql-picker.ql-lineheight [data-value="${z}"]::before { content: "${z}×"; }`),
   ];
   const st = document.createElement('style'); st.textContent = css.join('\n'); document.head.append(st);
@@ -1139,6 +1151,235 @@ function pickImage(quill) {
     quill.setSelection(at + 1, 0, 'silent');
   };
   input.click();
+}
+
+// Font size box in the editor toolbar: type any size (pt) or pick a common
+// one from the list. Empty = the book's own text size.
+function sizeBox(quill) {
+  const wrap = document.createElement('span');
+  wrap.className = 'ql-sizebox';
+  wrap.innerHTML = `
+    <input class="ql-size-in" list="sizeList" inputmode="decimal" autocomplete="off" placeholder="Size"
+      title="Font size in pt: pick one or type any number" aria-label="Font size in points">
+    <datalist id="sizeList">${SIZES.map(z => `<option value="${parseFloat(z)}">`).join('')}</datalist>
+    <span class="u">pt</span>`;
+  quill.getModule('toolbar').container.querySelector('.ql-formats').append(wrap);
+  const box = wrap.querySelector('input');
+  let range = null;
+  const show = () => {
+    if (!range || document.activeElement === box) return;
+    const f = quill.getFormat(range).size;
+    box.value = typeof f === 'string' ? parseFloat(f) : ''; // mixed sizes → empty
+  };
+  quill.on('editor-change', () => { const r = quill.getSelection(); if (r) { range = r; show(); } });
+  const apply = () => {
+    if (!range) return;
+    const v = box.value.trim();
+    const n = Math.round(parseFloat(v) * 2) / 2;
+    if (v && !(n >= MIN_SIZE && n <= MAX_SIZE)) { notify(`Size must be between ${MIN_SIZE} and ${MAX_SIZE} pt`); box.value = ''; return; }
+    quill.setSelection(range, 'silent');
+    quill.format('size', v ? n + 'pt' : false, 'user');
+    box.value = v ? n : '';
+  };
+  // a pick from the list arrives as an input without typing
+  box.addEventListener('input', e => { if (e.inputType === 'insertReplacementText' || !e.inputType) { apply(); quill.focus(); } });
+  box.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); apply(); quill.focus(); }
+    if (e.key === 'Escape') { box.blur(); show(); quill.focus(); }
+  });
+  box.addEventListener('change', apply);
+}
+
+// ---------- dialogue lines: "Name: …" ----------
+const DIALOGUE = /^\s*\p{L}[\p{L}\p{M}\p{N} .'’-]{0,30}:/u;
+const isDialogue = t => DIALOGUE.test(t);
+// What a line is, for "apply to all lines like this one": 'dialogue', 'para'
+// (an ordinary paragraph) or null (heading, list, quote, empty, image only).
+const BLOCKS = ['header', 'list', 'blockquote', 'code-block'];
+function lineKind(text, attrs = {}) {
+  if (BLOCKS.some(b => attrs[b])) return null;
+  if (!text.replace(/￼/g, '').trim()) return null;
+  return isDialogue(text) ? 'dialogue' : 'para';
+}
+const KIND_LABEL = { dialogue: ['dialogue line', 'dialogue lines'], para: ['paragraph', 'paragraphs'] };
+let hiddenQuill = null;
+// html exactly as the chapter editor would save it for this delta
+function deltaHtml(delta) {
+  if (!hiddenQuill) {
+    const box = document.createElement('div');
+    box.style.cssText = 'position:absolute;left:-20000px;top:0;visibility:hidden';
+    document.body.append(box);
+    hiddenQuill = new Quill(box);
+  }
+  hiddenQuill.setContents(delta, 'silent');
+  return hiddenQuill.getSemanticHTML().replace(/&nbsp;/g, ' ');
+}
+// Set (or clear, value false) indents on every line of this kind: in the open
+// editor (one undo step, saved as usual) and in every other chapter.
+async function indentAllLike(quill, ch, kind, attrs) {
+  let lines = 0;
+  for (const line of quill.getLines(0, quill.getLength())) {
+    const i = quill.getIndex(line);
+    if (lineKind(quill.getText(i, line.length() - 1), line.formats()) === kind) { quill.formatLine(i, 1, attrs, 'user'); lines++; }
+  }
+  const Delta = Quill.import('delta');
+  const changed = [];
+  for (const c of chapters) {
+    if (c.id === ch.id || c.kind !== 'chapter' || !c.delta?.ops) continue;
+    const out = new Delta();
+    let text = '', hits = 0;
+    for (const op of c.delta.ops) {
+      if (typeof op.insert !== 'string') { out.insert(op.insert, op.attributes); text += '\uFFFC'; continue; }
+      for (const part of op.insert.split(/(\n)/)) {
+        if (!part) continue;
+        if (part !== '\n') { out.insert(part, op.attributes); text += part; continue; }
+        let a = op.attributes;
+        if (lineKind(text, op.attributes || {}) === kind) {
+          hits++;
+          a = { ...(a || {}) };
+          for (const [k, v] of Object.entries(attrs)) { if (v) a[k] = v; else delete a[k]; }
+          if (!Object.keys(a).length) a = undefined;
+        }
+        out.insert('\n', a);
+        text = '';
+      }
+    }
+    const delta = { ops: out.ops };
+    if (hits && JSON.stringify(delta) !== JSON.stringify(c.delta)) changed.push({ c, delta, html: deltaHtml(delta), hits });
+  }
+  if (changed.length) {
+    const now = nowIso();
+    const res = await track(Promise.all(changed.map(x => sb.from('chapters').update({ delta: x.delta, html: x.html, updated_at: now }).eq('id', x.c.id))));
+    changed.forEach((x, i) => { if (!res[i].error) Object.assign(x.c, { delta: x.delta, html: x.html, updated_at: now }); });
+    const err = res.find(r => r.error)?.error;
+    if (err) return failed('Indenting the other chapters', err);
+    refresh();
+  }
+  const total = lines + changed.reduce((n, x) => n + x.hits, 0);
+  notify(`Indent set on ${total} ${KIND_LABEL[kind][total === 1 ? 0 : 1]} in ${changed.length + (lines ? 1 : 0)} ${changed.length + (lines ? 1 : 0) === 1 ? 'chapter' : 'chapters'}`);
+}
+
+// Google Docs style ruler above the editor. ▼ left indent (the ■ above it is
+// the first line), ▼ on the right = right indent. Drag them; they apply to the
+// paragraphs the cursor / selection is in. Measured in cm from the text edge.
+const PX_CM = 96 / 2.54, TEXT_W = 439; // the A5 page's text width in px (book.css)
+const MIN_LINE = 1.5;                 // cm of text that must stay between the indents
+function indentRuler(quill, ch) {
+  const ruler = document.createElement('div');
+  ruler.className = 'ruler';
+  ruler.innerHTML = `
+    <div class="r-track">
+      <div class="r-ticks"></div>
+      <span class="r-m r-first" data-m="first" title="First line indent" aria-label="First line indent"></span>
+      <span class="r-m r-left" data-m="left" title="Left indent" aria-label="Left indent"></span>
+      <span class="r-m r-right" data-m="right" title="Right indent" aria-label="Right indent"></span>
+      <span class="r-tip"></span>
+    </div>`;
+  quill.getModule('toolbar').container.after(ruler);
+  const wrap = ruler.parentElement, ed = quill.root, track = ruler.querySelector('.r-track');
+  const guide = document.createElement('div'); guide.className = 'r-guide'; wrap.append(guide);
+  const tip = ruler.querySelector('.r-tip');
+  const m = k => ruler.querySelector(`[data-m="${k}"]`);
+  let W = 0, range = null, cur = { L: 0, R: 0, F: 0 };
+
+  const cm = v => parseFloat(v) || 0;
+  const fmt = n => Math.round(n * 100) / 100;
+  const layout = () => {
+    const cs = getComputedStyle(ed), r = ed.getBoundingClientRect(), rr = ruler.getBoundingClientRect();
+    const left = r.left + parseFloat(cs.paddingLeft) - rr.left;
+    const w = ed.clientWidth - parseFloat(cs.paddingLeft) - parseFloat(cs.paddingRight);
+    track.style.left = left + 'px'; track.style.width = w + 'px';
+    W = w / PX_CM;
+    ruler.querySelector('.r-ticks').innerHTML = Array.from({ length: Math.floor(W * 4) + 1 }, (_, i) =>
+      `<i class="${i % 4 ? (i % 2 ? '' : 'h') : 'n'}" style="left:${i * PX_CM / 4}px">${i % 4 || !i ? '' : `<b>${i / 4}</b>`}</i>`).join('');
+    place();
+  };
+  const place = (c = cur) => {
+    m('left').style.left = c.L * PX_CM + 'px';
+    m('first').style.left = (c.L + c.F) * PX_CM + 'px';
+    m('right').style.left = (W - c.R) * PX_CM + 'px';
+  };
+  const read = () => {
+    if (!range) return;
+    const f = quill.getFormat(range.index, 0);
+    cur = { L: cm(f.indl), R: cm(f.indr), F: cm(f.indf) };
+    place();
+  };
+  quill.on('editor-change', () => { if (drag) return; const r = quill.getSelection(); if (r) { range = r; read(); } });
+  new ResizeObserver(layout).observe(ed);
+
+  // drag a marker; the change is applied when it is let go
+  let drag = null, lastMarker = null;
+  // An indent set on a dialogue line ("Nani: …") goes to every dialogue line
+  // in the book; one set on an ordinary paragraph goes to every ordinary
+  // paragraph. Headings, lists and quotes change on their own.
+  const kindHere = () => {
+    if (!range) return null;
+    const [line, off] = quill.getLine(range.index);
+    return line ? lineKind(quill.getText(range.index - off, line.length() - 1), line.formats()) : null;
+  };
+  const applyIndent = attrs => {
+    const kind = kindHere();
+    if (kind) return indentAllLike(quill, ch, kind, attrs);
+    quill.formatLine(range.index, range.length, attrs, 'user');
+  };
+  const snap = x => Math.round(x * 4) / 4; // 0.25 cm steps, like Docs
+  const at = e => (e.clientX - track.getBoundingClientRect().left) / PX_CM;
+  track.addEventListener('pointerdown', e => {
+    let k = e.target.dataset?.m; if (!k) return;
+    e.preventDefault();
+    if (!range) { range = { index: 0, length: 0 }; read(); }
+    const all = kindHere();
+    // ordinary paragraphs indent only their first line, whichever left marker is dragged
+    if (all === 'para' && k === 'left') k = 'first';
+    lastMarker = k;
+    drag = { k, id: e.pointerId, next: { ...cur }, all };
+    track.setPointerCapture(e.pointerId);
+    ruler.classList.add('dragging');
+    move(e);
+  });
+  const move = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const x = snap(at(e)), n = drag.next, c = cur;
+    if (drag.k === 'left') { n.L = Math.min(Math.max(0, x), W - c.R - MIN_LINE); n.F = c.F; if (n.L + n.F < 0) n.F = -n.L; }
+    if (drag.k === 'first') n.F = Math.min(Math.max(0, x), W - c.R - MIN_LINE) - c.L;
+    if (drag.k === 'right') n.R = Math.min(Math.max(0, W - x), W - Math.max(c.L, c.L + c.F) - MIN_LINE);
+    for (const k of ['L', 'R', 'F']) n[k] = fmt(n[k]);
+    place(n);
+    const pos = drag.k === 'left' ? n.L : drag.k === 'first' ? n.L + n.F : W - n.R;
+    guide.style.left = track.getBoundingClientRect().left - wrap.getBoundingClientRect().left + pos * PX_CM + 'px';
+    guide.style.top = ruler.offsetTop + ruler.offsetHeight + 'px';
+    guide.classList.add('on');
+    tip.textContent = (drag.k === 'left' ? `Left indent ${n.L} cm` : drag.k === 'first' ? `First line ${n.F} cm` : `Right indent ${n.R} cm`)
+      + (drag.all ? ` · every ${KIND_LABEL[drag.all][0]} in the book` : '');
+    tip.style.left = pos * PX_CM + 'px';
+  };
+  const end = e => {
+    if (!drag || e.pointerId !== drag.id) return;
+    const n = drag.next; drag = null;
+    ruler.classList.remove('dragging'); guide.classList.remove('on');
+    if (n.L === cur.L && n.R === cur.R && n.F === cur.F) return place();
+    // only what was dragged changes, so other lines keep their own other indents
+    const v = x => (x ? x + 'cm' : false), attrs = {};
+    if (n.L !== cur.L) attrs.indl = v(n.L);
+    if (n.R !== cur.R) attrs.indr = v(n.R);
+    if (n.F !== cur.F) attrs.indf = v(n.F);
+    cur = n;
+    applyIndent(attrs);
+    quill.setSelection(range, 'silent');
+  };
+  track.addEventListener('pointermove', move);
+  track.addEventListener('pointerup', end);
+  track.addEventListener('pointercancel', end);
+  // double-click a marker to put it back to 0 (the drag captures the pointer,
+  // so the double-click lands on the track: use the marker pressed last)
+  track.addEventListener('dblclick', e => {
+    let k = e.target.dataset?.m || lastMarker; if (!k || !range) return;
+    if (kindHere() === 'para' && k === 'left') k = 'first';
+    const key = { left: 'indl', right: 'indr', first: 'indf' }[k];
+    applyIndent({ [key]: false });
+    read();
+  });
 }
 
 function chapterView(ch) {
@@ -1181,7 +1422,7 @@ function chapterView(ch) {
     modules: {
       toolbar: {
         container: [
-          [{ font: [false, ...FONTS] }, { size: [false, ...SIZES] }],
+          [{ font: [false, ...FONTS] }],
           [{ header: [1, 2, 3, false] }],
           ['bold', 'italic', 'underline', 'strike'],
           [{ color: [] }, { background: [] }],
@@ -1195,6 +1436,8 @@ function chapterView(ch) {
     },
   });
   keepPastedFormatting(quill);
+  sizeBox(quill);
+  indentRuler(quill, ch);
   // Toolbar tooltips
   const tips = { bold: 'Bold', italic: 'Italic', underline: 'Underline', strike: 'Strikethrough', blockquote: 'Quote', image: 'Insert image', clean: 'Clear formatting', color: 'Text colour', background: 'Highlight', align: 'Alignment (default: justify)', lineheight: 'Line spacing', header: 'Heading', font: 'Font', size: 'Font size' };
   for (const [k, t] of Object.entries(tips)) view.querySelectorAll(`.ql-${k}`).forEach(el => el.title = t);

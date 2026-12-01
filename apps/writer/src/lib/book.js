@@ -353,9 +353,17 @@ export async function exportDocx(title, tagline, chapters, s) {
     }
     return out;
   }
+  // ruler indents are saved in cm (1 cm = 567 twips); a negative first line is a hanging indent
+  const cmTwip = v => (v && v.endsWith('cm') ? Math.round(parseFloat(v) * 567) : 0);
+  const indentOf = st => {
+    const left = cmTwip(st?.marginLeft), right = cmTwip(st?.marginRight), first = cmTwip(st?.textIndent);
+    if (!left && !right && !first) return {};
+    return { indent: { left, right, ...(first < 0 ? { hanging: -first } : { firstLine: first }) } };
+  };
   const paraOpts = el => ({
     alignment: ALIGN[el.style?.textAlign] || D.AlignmentType.JUSTIFIED,
     spacing: { line: Math.round((parseFloat(el.style?.lineHeight) || s.lineHeight) * 240), after: Math.round(s.paraSpacing * 20) },
+    ...indentOf(el.style),
   });
   async function blocks(html) {
     const out = [];

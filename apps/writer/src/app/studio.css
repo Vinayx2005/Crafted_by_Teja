@@ -181,7 +181,12 @@
   .ql-snow.ql-toolbar .ql-picker-label:hover, .ql-snow.ql-toolbar .ql-picker-label.ql-active,
   .ql-snow.ql-toolbar .ql-picker-item:hover, .ql-snow.ql-toolbar .ql-picker-item.ql-selected { color: var(--accent); }
   .ql-snow .ql-picker.ql-font { width: 132px; }
-  .ql-snow .ql-picker.ql-size { width: 70px; }
+  .ql-sizebox { display: inline-flex; align-items: center; gap: 3px; height: 24px; margin-left: 4px; vertical-align: middle; }
+  .ql-sizebox input { width: 54px; height: 24px; box-sizing: border-box; padding: 0 6px; font: 500 13px Inter, sans-serif; color: var(--text);
+    background: var(--panel2); border: 1px solid var(--border); border-radius: 6px; outline: none; }
+  .ql-sizebox input:focus { border-color: var(--accent); }
+  .ql-sizebox input::placeholder { color: var(--text); opacity: .85; }
+  .ql-sizebox .u { font-size: 11px; color: var(--muted); }
   .ql-snow .ql-picker.ql-lineheight { width: 86px; }
   .ql-snow .ql-picker.ql-header { width: 96px; }
   .ql-snow .ql-picker-label { overflow: hidden; white-space: nowrap; }
@@ -190,6 +195,27 @@
     font-family: var(--bf); font-size: var(--bs); line-height: var(--lh);
   }
   .ql-editor p { margin: 0 0 var(--ps); }
+  /* chapter editor lines are as wide as the A5 page's text, so the ruler's cm and the line breaks match the book */
+  .ed-wrap { position: relative; }
+  .ed-wrap .ql-editor { max-width: calc(439px + 52px); margin: 0 auto; position: relative; }
+
+  /* indent ruler (Google Docs style) */
+  .ruler { position: relative; height: 26px; flex: none; background: var(--panel); border-bottom: 1px solid var(--border); user-select: none; touch-action: none; }
+  .r-track { position: absolute; top: 0; bottom: 0; background: var(--panel2); }
+  .r-ticks i { position: absolute; bottom: 0; width: 1px; height: 4px; background: var(--muted); opacity: .6; }
+  .r-ticks i.h { height: 7px; }
+  .r-ticks i.n { height: 0; }
+  .r-ticks i b { position: absolute; bottom: 3px; left: 0; transform: translateX(-50%); font: 500 10px Inter, sans-serif; color: var(--muted); }
+  .r-m { position: absolute; z-index: 1; cursor: ew-resize; transform: translateX(-50%); }
+  .r-m::before { content: ""; position: absolute; inset: -4px -5px; } /* bigger grab area */
+  .r-left, .r-right { bottom: 2px; width: 0; height: 0; border: 6px solid transparent; border-top: 8px solid var(--accent); border-bottom: 0; }
+  .r-first { top: 3px; width: 12px; height: 5px; background: var(--accent); border-radius: 1px; }
+  .ruler.dragging .r-m { cursor: ew-resize; }
+  .r-tip { position: absolute; top: 28px; transform: translateX(-50%); z-index: 6; display: none; white-space: nowrap; padding: 3px 7px; border-radius: 6px;
+    background: var(--panel); border: 1px solid var(--border); font: 500 11px Inter, sans-serif; color: var(--text); pointer-events: none; }
+  .ruler.dragging .r-tip { display: block; }
+  .r-guide { position: absolute; bottom: 0; width: 0; border-left: 1px dashed var(--accent); z-index: 4; display: none; pointer-events: none; }
+  .r-guide.on { display: block; }
   /* text pasted before black was stripped on paste: keep it readable in dark theme */
   :root:not([data-theme="light"]) .ql-editor [style*="color: rgb(0, 0, 0)"],
   :root:not([data-theme="light"]) .pv-tagline [style*="color: rgb(0, 0, 0)"] { color: var(--text) !important; }
