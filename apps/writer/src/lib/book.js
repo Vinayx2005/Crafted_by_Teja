@@ -34,6 +34,7 @@ export function applyVars(el, s) {
 
 const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 export const PAGE_W = 559, PAGE_H = 794;
+export const A4_W = 794, A4_H = 1123; // A4 manuscript pages, same 96 dpi
 
 // ---------- pagination ----------
 const textNodes = el => {
@@ -110,7 +111,9 @@ let host;
 // chapters: [{ id, kind, title, html }] in reading order (html already translated if needed).
 // → { pages: [{ kind, first, chapter, html }], starts: { chapterId: pageIndex } }
 // ponytail: re-lays out the whole book on every change; cache per chapter if long books feel slow.
-export async function paginate(title, tagline, chapters, s) {
+// opts.manuscript: plain A4 pages for the downloads (no cover, no back cover).
+export async function paginate(title, tagline, chapters, s, opts = {}) {
+  const ms = !!opts.manuscript;
   await imagesReady(chapters);
   if (!host) {
     host = document.createElement('div');
@@ -119,10 +122,10 @@ export async function paginate(title, tagline, chapters, s) {
     document.body.append(host);
   }
   applyVars(host, s);
-  const pages = [{ kind: 'title', html: `<div class="bp-cover"><h1>${esc(title)}</h1>${tagline ? `<div class="bp-tag">${tagline}</div>` : ''}</div>${s.author ? `<div class="bp-author">${esc(s.author)}</div>` : ''}` }];
+  const pages = ms ? [] : [{ kind: 'title', html: `<div class="bp-cover"><h1>${esc(title)}</h1>${tagline ? `<div class="bp-tag">${tagline}</div>` : ''}</div>${s.author ? `<div class="bp-author">${esc(s.author)}</div>` : ''}` }];
   const starts = {};
   const newBody = () => {
-    host.innerHTML = '<div class="bp-inner"><div class="bp-body"></div></div>';
+    host.innerHTML = `<div class="bp-inner${ms ? ' ms' : ''}"><div class="bp-body"></div></div>`;
     return host.querySelector('.bp-body');
   };
   for (const ch of chapters) {
@@ -145,6 +148,7 @@ export async function paginate(title, tagline, chapters, s) {
     if (first || body.childNodes.length) flush();
   }
   host.innerHTML = '';
+  if (ms) return { pages, starts };
   // Back cover. It must land on a left-hand page on its own (an even page
   // count), so pad with an empty page first when needed — as printed books do.
   if (pages.length % 2 === 0) pages.push({ kind: 'blank', html: '' });
@@ -156,10 +160,11 @@ const NUM_FORMATS = { n: n => `${n}`, dash: n => `– ${n} –`, page: n => `Pag
 export const NUM_FORMAT_LABELS = { n: '12', dash: '– 12 –', page: 'Page 12' };
 
 // Index of the page that carries the starting number (pages before it are unnumbered).
-export function numberStart(pages, s) {
+// A manuscript has no title page, so its numbering can start on page 0.
+export function numberStart(pages, s, ms = false) {
   const id = (s.pageNumbers.from || '').split(':')[0]; // older saves may name a page inside a chapter
   const i = pages.findIndex(p => p.id === id && p.k === 0);
-  return i > 0 ? i : 1;
+  return ms ? Math.max(0, i) : i > 0 ? i : 1;
 }
 
 // Full inner HTML for page i, including running header and page number.
@@ -187,20 +192,37 @@ export class BookView {
     let t;
     this.ro = new ResizeObserver(() => { clearTimeout(t); t = setTimeout(() => this.draw(), 150); });
     this.ro.observe(stage);
+    // Mouse wheel / trackpad turns pages: down = next, up = previous. Small
+    // trackpad deltas add up until they make one notch, and one turn at a time.
+    let sum = 0, until = 0, last = 0;
+    stage.addEventListener('wheel', e => {
+      if (!this.flip || e.ctrlKey) return; // ctrl+wheel stays browser zoom
+      e.preventDefault();
+      const now = performance.now();
+      if (now - last > 300) sum = 0; // a fresh gesture
+      last = now;
+      if (now < until) return;
+      sum += Math.abs(e.deltaY) >= Math.abs(e.deltaX) ? e.deltaY : e.deltaX;
+      if (Math.abs(sum) < 40) return;
+      if (sum > 0) this.next(); else this.prev();
+      sum = 0; until = now + 450;
+    }, { passive: false });
   }
   // Stop listening to resizes and remove the page-flip instance (it watches the window).
   destroy() { this.ro.disconnect(); this.flip?.destroy(); this.flip = null; this.pages = []; }
-  show(pages, s, at = this.flip ? this.flip.getCurrentPageIndex() : this.at) {
-    this.pages = pages; this.s = s;
+  // ms: show A4 manuscript pages (from paginate(..., { manuscript: true })) instead of the A5 book
+  show(pages, s, at = this.flip ? this.flip.getCurrentPageIndex() : this.at, ms = false) {
+    this.pages = pages; this.s = s; this.ms = ms;
     this.draw(Math.max(0, Math.min(at, pages.length - 1)));
   }
   draw(at = this.flip ? this.flip.getCurrentPageIndex() : this.at) {
-    const { stage, pages, s } = this;
+    const { stage, pages, s, ms } = this;
+    const PW = ms ? A4_W : PAGE_W, PH = ms ? A4_H : PAGE_H;
     if (!pages.length || !stage.isConnected) return;
     const W = stage.clientWidth - 24, H = stage.clientHeight - 24;
     if (W < 50 || H < 50) return;
-    const two = Math.min(W / (2 * PAGE_W), H / PAGE_H), one = Math.min(W / PAGE_W, H / PAGE_H);
-    const spread = two >= 0.42; // two pages side by side, else one page (phones)
+    const two = Math.min(W / (2 * PW), H / PH), one = Math.min(W / PW, H / PH);
+    const spread = two >= (ms ? 0.3 : 0.42); // two pages side by side, else one page (phones)
     const scale = spread ? two : one;
     this.at = at;
     if (this.flip) { this.flip.destroy(); this.flip = null; }
@@ -208,19 +230,19 @@ export class BookView {
     // one page (or one spread) wide — otherwise it grows past the stage on phones.
     const wrap = document.createElement('div');
     wrap.className = 'flipwrap';
-    wrap.style.width = Math.floor(PAGE_W * scale) * (spread ? 2 : 1) + 'px';
+    wrap.style.width = Math.floor(PW * scale) * (spread ? 2 : 1) + 'px';
     const book = document.createElement('div');
     book.className = 'flipbook';
     wrap.append(book);
     stage.querySelector('.flipwrap')?.remove();
     stage.append(wrap);
-    const from = numberStart(pages, s);
+    const from = numberStart(pages, s, ms);
     const nodes = pages.map((p, i) => {
       const page = document.createElement('div');
-      page.className = 'page';
+      page.className = ms ? 'page ms' : 'page';
       page.dataset.density = p.kind === 'title' || p.kind === 'back' ? 'hard' : 'soft';
       const inner = document.createElement('div');
-      inner.className = 'bp-inner';
+      inner.className = ms ? 'bp-inner ms' : 'bp-inner';
       inner.style.transform = `scale(${scale})`;
       inner.style.transformOrigin = '0 0';
       inner.innerHTML = pageHtml(p, i, s, from);
@@ -229,8 +251,8 @@ export class BookView {
       return page;
     });
     this.flip = new PageFlip(book, {
-      width: Math.floor(PAGE_W * scale), height: Math.floor(PAGE_H * scale), size: 'fixed',
-      showCover: true, usePortrait: true, maxShadowOpacity: 0.35, flippingTime: 700,
+      width: Math.floor(PW * scale), height: Math.floor(PH * scale), size: 'fixed',
+      showCover: !ms, usePortrait: true, maxShadowOpacity: 0.35, flippingTime: 700,
       mobileScrollSupport: false, startPage: this.at,
     });
     this.flip.loadFromHTML(nodes);
@@ -238,7 +260,7 @@ export class BookView {
     // Buttons/clicks animate via 'flipping'; a mouse drag or swipe goes through
     // 'user_fold' (sometimes then 'flipping'). Sound once per turn, at its start.
     let turning = false;
-    const cover = i => i === 0 || i === pages.length - 1; // front or back cover
+    const cover = i => !ms && (i === 0 || i === pages.length - 1); // front or back cover
     this.flip.on('changeState', e => {
       if ((e.data === 'flipping' || e.data === 'user_fold') && !turning) { turning = true; this.sound?.(cover(this.at) ? 'open' : 'turn'); }
       if (e.data === 'read') turning = false;
@@ -265,9 +287,11 @@ function download(blob, name) {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-// PDF: print the exact preview pages; the browser's "Save as PDF" keeps text
-// selectable and Indian scripts shaped correctly (a canvas-based PDF would not).
+// PDF: print A4 manuscript pages (from paginate(..., { manuscript: true }));
+// the browser's "Save as PDF" keeps text selectable and Indian scripts shaped
+// correctly (a canvas-based PDF would not). No running headers, page numbers kept.
 export function exportPdf(title, pages, s) {
+  s = { ...s, header: { ...s.header, show: false } };
   const frame = document.createElement('iframe');
   frame.style.cssText = 'position:fixed;right:0;bottom:0;width:0;height:0;border:0';
   document.body.append(frame);
@@ -275,12 +299,12 @@ export function exportPdf(title, pages, s) {
   d.open();
   d.write(`<!doctype html><html><head><meta charset="utf-8"><title>${esc(title)}</title>
     <link rel="stylesheet" href="${new URL('/book.css', location.origin)}"><link rel="stylesheet" href="${FONT_CSS}">
-    <style>@page { size: 148mm 210mm; margin: 0 } html, body { margin: 0 } .bp-inner { break-after: page; -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style>
+    <style>@page { size: A4; margin: 0 } html, body { margin: 0 } .bp-inner { break-after: page; -webkit-print-color-adjust: exact; print-color-adjust: exact; }</style>
     </head><body></body></html>`);
   d.close();
   applyVars(d.body, s);
-  const from = numberStart(pages, s);
-  d.body.innerHTML = pages.map((p, i) => `<div class="bp-inner">${pageHtml(p, i, s, from)}</div>`).join('');
+  const from = numberStart(pages, s, true);
+  d.body.innerHTML = pages.map((p, i) => `<div class="bp-inner ms">${pageHtml(p, i, s, from)}</div>`).join('');
   const go = async () => {
     await d.fonts?.ready;
     await Promise.all([...d.images].map(i => i.decode().catch(() => {})));
@@ -292,25 +316,46 @@ export function exportPdf(title, pages, s) {
   setTimeout(go, 600);
 }
 
-// DOC: Word-flavoured HTML. Word opens it with A5 pages and the book font;
-// running headers / page numbers are only in DOCX and PDF.
+// DOC: Word-flavoured HTML as an A4 manuscript: chapters on new pages, empty
+// pages kept, the book's font / size / spacing / indents, page numbers in the
+// footer or header. No cover, back cover or running headers.
 export function exportDoc(title, tagline, chapters, s) {
-  const body = chapters.map((c, i) => c.kind === 'blank'
-    ? `<p style="page-break-before:always">&nbsp;</p>`
-    : `<h1 style="page-break-before:always;text-align:center">${esc(c.title)}</h1>${(c.html || '').replace(/&nbsp;| /g, ' ')}`).join('');
-  const back = s.backHtml || s.author
-    ? `<div style="page-break-before:always">${s.backHtml || ''}${s.author ? `<p style="text-align:center;margin-top:60pt;letter-spacing:1pt">${esc(s.author)}</p>` : ''}</div>` : '';
+  const pn = s.pageNumbers;
+  const startAt = Math.max(0, chapters.findIndex(c => c.id === (pn.from || '').split(':')[0]));
+  // Word reads line-height only as a percentage; the editor saves 1.75 etc.
+  const pct = h => `${Math.round(parseFloat(h) * 100)}%`;
+  const wordHtml = h => (h || '').replace(/&nbsp;| /g, ' ').replace(/line-height:\s*([\d.]+)\s*(;|")/g, (_, v, e) => `line-height:${pct(v)}${e}`);
+  const BREAK = '<br clear="all" style="mso-special-character:line-break;page-break-before:always">';
+  // Word only numbers a whole section, so the pages before the chosen start get their own (unnumbered) section
+  const part = list => list.map((c, j) => (j ? BREAK : '') + (c.kind === 'blank'
+    ? '<p>&nbsp;</p>'
+    : `${c.title ? `<h1 style="text-align:center;font-size:${(s.size * 1.9).toFixed(1)}pt;font-weight:bold;line-height:125%;margin:42pt 0 27pt">${esc(c.title)}</h1>` : ''}${wordHtml(c.html)}`)).join('');
+  const fmt = { n: ['', ''], dash: ['– ', ' –'], page: ['Page ', ''] }[pn.format] || ['', ''];
+  const align = pn.align === 'outer' ? 'right' : pn.align;
+  const field = `<p class="MsoFooter" style="text-align:${align};font-size:${pn.size}pt">${fmt[0]}<!--[if supportFields]><span style="mso-element:field-begin"></span> PAGE <span style="mso-element:field-separator"></span><![endif]-->1<!--[if supportFields]><span style="mso-element:field-end"></span><![endif]-->${fmt[1]}</p>`;
+  const where = pn.position === 'header' ? 'header' : 'footer';
+  const numbered = pn.show;
+  const pre = chapters.slice(0, startAt), rest = chapters.slice(startAt);
   const html = `<html xmlns:o="urn:schemas-microsoft-com:office:office" xmlns:w="urn:schemas-microsoft-com:office:word" xmlns="http://www.w3.org/TR/REC-html40">
 <head><meta charset="utf-8"><title>${esc(title)}</title>
-<style>@page WordSection1 { size: 148mm 210mm; margin: 18mm 16mm; } div.WordSection1 { page: WordSection1; }
-body { font-family: ${fontStack(s.font)}; font-size: ${s.size}pt; line-height: ${s.lineHeight}; }
-p { margin: 0 0 ${s.paraSpacing}pt; text-align: justify; } img { max-width: 100%; }</style></head>
-<body><div class="WordSection1"><h1 style="text-align:center;margin-top:200pt">${esc(title)}</h1>${tagline ? `<div style="text-align:center">${tagline.replace(/text-align:\s*\w+;?/g, '')}</div>` : ''}${s.author ? `<p style="text-align:center;margin-top:170pt;letter-spacing:1pt">${esc(s.author)}</p>` : ''}${body}${back}</div></body></html>`;
-  download(new Blob(['﻿', html], { type: 'application/msword' }), fileName(title, 'doc'));
+<style>
+@page S0 { size: 210mm 297mm; margin: 25.4mm; mso-header-margin: 12.7mm; mso-footer-margin: 12.7mm; }
+@page S1 { size: 210mm 297mm; margin: 25.4mm; mso-header-margin: 12.7mm; mso-footer-margin: 12.7mm;${numbered ? ` mso-${where}: n1; mso-page-numbers: ${+pn.start || 1};` : ''} }
+div.S0 { page: S0; } div.S1 { page: S1; }
+body { font-family: ${fontStack(s.font)}; font-size: ${s.size}pt; line-height: ${pct(s.lineHeight)}; }
+p { margin: 0 0 ${s.paraSpacing}pt; text-align: justify; line-height: ${pct(s.lineHeight)}; } img { max-width: 100%; }
+h1, h2, h3 { font-family: ${fontStack(s.font)}; color: #000; text-align: left; line-height: 125%; }
+p.MsoFooter, p.MsoHeader { margin: 0; line-height: 100%; }
+/* the footer's source sits in the body; push it off the page so it only shows as the footer */
+table.hf { margin: 0 0 0 900in; width: 1px; height: 1px; overflow: hidden; }
+</style></head>
+<body>${pre.length ? `<div class="S0">${part(pre)}</div><br clear="all" style="page-break-before:always;mso-break-type:section-break">` : ''}<div class="S1">${part(rest)}</div>${numbered ? `<table class="hf"><tr><td><div style="mso-element:${where}" id="n1">${field}</div></td></tr></table>` : ''}</body></html>`;
+  download(new Blob(['\uFEFF', html], { type: 'application/msword' }), fileName(title, 'doc'));
 }
 
-// DOCX: built natively with the `docx` library — A5, one section per chapter,
-// chapter name as running header, page numbers per the book's settings.
+// DOCX: built natively with the `docx` library as an A4 manuscript — one
+// section per chapter, page numbers per the book's settings, no cover, back
+// cover or running headers.
 export async function exportDocx(title, tagline, chapters, s) {
   const D = await import('docx');
   const mm = D.convertMillimetersToTwip;
@@ -376,7 +421,10 @@ export async function exportDocx(title, tagline, chapters, s) {
       if (el.nodeType !== 1) continue;
       const t = el.tagName;
       if (/^H[1-6]$/.test(t)) {
-        out.push(new D.Paragraph({ heading: D.HeadingLevel['HEADING_' + t[1]], ...paraOpts(el), alignment: ALIGN[el.style.textAlign] || D.AlignmentType.LEFT, children: await runs(el) }));
+        const em = { 1: 1.7, 2: 1.35, 3: 1.15 }[t[1]] || 1;
+        out.push(new D.Paragraph({ heading: D.HeadingLevel['HEADING_' + t[1]], ...paraOpts(el), alignment: ALIGN[el.style.textAlign] || D.AlignmentType.LEFT,
+          spacing: { before: Math.round(s.size * em * 0.9 * 20), after: Math.round(s.size * em * 0.45 * 20), line: 300 },
+          children: await runs(el, { bold: true, color: '000000', font, size: half(s.size * em) }) }));
       } else if (t === 'UL' || t === 'OL') {
         const inst = ++listInstance;
         for (const li of el.children) out.push(new D.Paragraph({
@@ -406,24 +454,11 @@ export async function exportDocx(title, tagline, chapters, s) {
     if (withNum) kids.push(new D.Paragraph({ alignment: numAlign(odd), children: numRun() }));
     return new Kind({ children: kids.length ? kids : [new D.Paragraph('')] });
   };
-  const pageBase = { size: { width: mm(148), height: mm(210) }, margin: { top: mm(18.5), bottom: mm(18.5), left: mm(16), right: mm(16), header: mm(8), footer: mm(8) } };
-
-  // tagline is rich text: one centred paragraph per line, keeping its formatting
+  const pageBase = { size: { width: mm(210), height: mm(297) }, margin: { top: mm(25.4), bottom: mm(25.4), left: mm(25.4), right: mm(25.4), header: mm(12.7), footer: mm(12.7) } };
   const tagTpl = document.createElement('template');
   tagTpl.innerHTML = tagline || '';
-  const tagParas = await Promise.all([...tagTpl.content.children].map(async el =>
-    new D.Paragraph({ alignment: D.AlignmentType.CENTER, children: await runs(el, { size: half(s.size * 1.05), font }) })));
 
-  const sections = [{
-    properties: { page: pageBase },
-    headers: { default: zone(D.Header, false, false) }, footers: { default: zone(D.Footer, false, false) },
-    children: [
-      new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 3600, after: 360 }, children: [new D.TextRun({ text: title, size: half(s.size * 2.4), font })] }),
-      ...tagParas,
-      // ponytail: pushed toward the page foot with spacing, not anchored; use a docx frame if it must sit exactly
-      ...(s.author ? [new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: Math.max(600, 5200 - tagParas.length * 360) }, children: [new D.TextRun({ text: s.author, size: half(s.size * 1.15), font, smallCaps: true })] })] : []),
-    ],
-  }];
+  const sections = [];
   // numbering starts at the chosen chapter / empty page (its own section)
   const fromId = pn.from.split(':')[0];
   const startAt = Math.max(0, chapters.findIndex(c => c.id === fromId));
@@ -431,34 +466,25 @@ export async function exportDocx(title, tagline, chapters, s) {
     const numbered = ci >= startAt;
     const inHead = numbered && pn.show && pn.position === 'header', inFoot = numbered && pn.show && pn.position === 'footer';
     const page = ci === startAt ? { ...pageBase, pageNumbers: { start: +pn.start || 1 } } : pageBase;
-    if (c.kind === 'blank') {
-      sections.push({ properties: { page }, headers: { default: zone(D.Header, false, false) }, footers: { default: zone(D.Footer, false, false) }, children: [new D.Paragraph('')] });
-      continue;
-    }
-    const head = odd => zone(D.Header, hd.show && !!c.title, inHead, odd, c.title);
-    const foot = odd => zone(D.Footer, false, inFoot, odd);
+    const bands = {
+      headers: { default: zone(D.Header, false, inHead, true), even: zone(D.Header, false, inHead, false) },
+      footers: { default: zone(D.Footer, false, inFoot, true), even: zone(D.Footer, false, inFoot, false) },
+    };
+    if (c.kind === 'blank') { sections.push({ properties: { page }, ...bands, children: [new D.Paragraph('')] }); continue; }
     sections.push({
-      properties: { page, titlePage: true },
-      headers: { default: head(true), even: head(false), first: zone(D.Header, false, inHead, true) },
-      footers: { default: foot(true), even: foot(false), first: zone(D.Footer, false, inFoot, true) },
+      properties: { page }, ...bands,
       children: [
-        ...(c.title ? [new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 840, after: 540 }, children: [new D.TextRun({ text: c.title, size: half(s.size * 1.9), font })] })] : []),
+        ...(c.title ? [new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 840, after: 540 }, children: [new D.TextRun({ text: c.title, size: half(s.size * 1.9), font, bold: true })] })] : []),
         ...await blocks(c.html),
       ],
     });
   }
-  if (s.backHtml || s.author) {
-    const none = { headers: { default: zone(D.Header, false, false) }, footers: { default: zone(D.Footer, false, false) } };
-    sections.push({ properties: { page: pageBase }, ...none, children: [
-      new D.Paragraph({ spacing: { before: 600 }, children: [] }),
-      ...await blocks(s.backHtml),
-      ...(s.author ? [new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { before: 1200 }, children: [new D.TextRun({ text: s.author, size: half(s.size * 1.15), font, smallCaps: true })] })] : []),
-    ] });
-  }
+  if (!sections.length) sections.push({ properties: { page: pageBase }, children: [new D.Paragraph('')] });
 
   const doc = new D.Document({
     title, creator: s.author || undefined, description: tagTpl.content.textContent.trim() || undefined,
-    evenAndOddHeaderAndFooters: true,
+    // left/right page numbers only when they alternate; otherwise Word adds blank pages to keep odd numbers on the right
+    evenAndOddHeaderAndFooters: pn.align === 'outer',
     styles: { default: { document: { run: { font, size: half(s.size) } } } },
     numbering: { config: [{ reference: 'num', levels: [{ level: 0, format: D.LevelFormat.DECIMAL, text: '%1.', alignment: D.AlignmentType.START }] }] },
     sections,

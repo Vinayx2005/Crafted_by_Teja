@@ -293,14 +293,19 @@ document.addEventListener('click', e => {
 const opts = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}"${String(v) === String(cur) ? ' selected' : ''}>${esc(l)}</option>`).join('');
 
 function previewHtml() {
-  const s = project.settings;
+  const s = typeOf(pvA4());
   return `
     <section class="preview" aria-label="Book preview">
       <div class="pv-bar">
         <label>Font <select class="sel" data-set="font">${opts(FONTS.map(f => [f, f]), s.font)}</select></label>
-        <label>Size <select class="sel" data-set="size">${opts([9, 9.5, 10, 10.5, 11, 11.5, 12, 13, 14].map(n => [n, n + ' pt']), s.size)}</select></label>
+        <label>Size <span class="pv-size"><input class="sel" data-set="size" list="pvSizes" inputmode="decimal" autocomplete="off" value="${s.size}" aria-label="Text size in points" title="Pick or type a size, ${BOOK_MIN}–${BOOK_MAX} pt"><span>pt</span></span>
+          <datalist id="pvSizes">${[9, 9.5, 10, 10.5, 11, 11.5, ...Array.from({ length: 19 }, (_, i) => 12 + i)].map(n => `<option value="${n}">`).join('')}</datalist></label>
         <label>Line <select class="sel" data-set="lineHeight">${opts([1, 1.15, 1.3, 1.5, 1.75, 2].map(n => [n, n]), s.lineHeight)}</select></label>
         <label>Paragraph <select class="sel" data-set="paraSpacing">${opts([0, 3, 6, 9, 12, 18].map(n => [n, n + ' pt']), s.paraSpacing)}</select></label>
+        <div class="pv-mode" role="group" aria-label="Preview as">
+          <button class="${pvA4() ? '' : 'on'}" data-pv="book" aria-pressed="${!pvA4()}" title="The printed book: A5 pages with covers">Book</button>
+          <button class="${pvA4() ? 'on' : ''}" data-pv="a4" aria-pressed="${pvA4()}" title="The manuscript the downloads make: A4 pages, no covers">A4</button>
+        </div>
       </div>
       <h2 class="pv-title" id="pvTitle">${esc(project.title)}</h2>
       <div class="pv-tagline" id="pvTagline">${taglineHtml()}</div>
@@ -315,6 +320,26 @@ function previewHtml() {
     </section>`;
 }
 
+// Preview as the A5 book or as the A4 manuscript the downloads produce (remembered per device).
+const pvA4 = () => store.get('pv_mode', 'book') === 'a4';
+const BOOK_MIN = 6, BOOK_MAX = 72; // book text size, pt
+// Font, size, line and paragraph spacing are kept apart for the book and the A4
+// manuscript (settings.a4). Until A4 has its own, it starts as a copy of the book's.
+const TYPE_KEYS = ['font', 'size', 'lineHeight', 'paraSpacing'];
+const pickType = o => Object.fromEntries(TYPE_KEYS.map(k => [k, o[k]]));
+const typeOf = ms => (ms ? { ...pickType(project.settings), ...(project.settings.a4 || {}) } : pickType(project.settings));
+function setType(ms, k, v) {
+  const st = project.settings;
+  if (!st.a4) st.a4 = pickType(st); // freeze A4 before either side changes
+  (ms ? st.a4 : st)[k] = v;
+}
+// settings for laying out the preview / downloads in the given mode
+const pageSettings = (mark, ms) => ({ ...bookSettings(mark), ...typeOf(ms) });
+// show the current mode's values in the bar
+function syncTypeBar() {
+  const t = typeOf(pvA4());
+  view.querySelectorAll('[data-set]').forEach(el => { el.value = String(t[el.dataset.set]); });
+}
 let starts = {};
 let shownFrom = 0, shownTo = 0; // pages on screen in the preview
 let picked = null; // page chosen in the jump list, kept selected while it is on screen
@@ -323,7 +348,10 @@ function mountPreview(goTo) {
   const stage = $('#stage');
   bookView = new BookView(stage, (at, total) => {
     // In a two-page spread both `at` and `at + 1` are showing.
-    const last = bookView?.flip?.getOrientation?.() === 'landscape' && at > 0 && at < total - 1 ? at + 1 : at;
+    const spread = bookView?.flip?.getOrientation?.() === 'landscape';
+    // A4 spreads (no cover) pair pages 1–2, 3–4…; the index may name either page of the pair
+    if (spread && bookView.ms) at -= at % 2;
+    const last = spread && (bookView.ms ? at + 1 < total : at > 0 && at < total - 1) ? at + 1 : at;
     shownFrom = at; shownTo = last;
     $('#pvAt').textContent = `${last > at ? `${at + 1}–${last + 1}` : at + 1} / ${total}`;
     // Show what's open: the item just picked if it's visible, else the one the last visible page belongs to.
@@ -347,9 +375,26 @@ function mountPreview(goTo) {
   $('#pvJump').onchange = e => { picked = +e.target.value; bookView?.go(picked); };
   $('#pvPrev').onclick = () => bookView?.prev();
   $('#pvNext').onclick = () => bookView?.next();
+  view.querySelectorAll('[data-pv]').forEach(b => b.onclick = () => {
+    if ((b.dataset.pv === 'a4') === pvA4()) return;
+    store.set('pv_mode', b.dataset.pv);
+    view.querySelectorAll('[data-pv]').forEach(x => { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', String(x === b)); });
+    syncTypeBar();
+    // stay on the chapter that is open
+    const here = [...chapters].filter(c => starts[c.id] != null && starts[c.id] <= shownFrom).pop();
+    refresh(here?.id);
+  });
   view.querySelectorAll('[data-set]').forEach(sel => sel.onchange = () => {
-    const k = sel.dataset.set;
-    project.settings[k] = k === 'font' ? sel.value : +sel.value;
+    const k = sel.dataset.set, ms = pvA4(), cur = typeOf(ms)[k];
+    let v = k === 'font' ? sel.value : +sel.value;
+    if (k === 'size') {
+      // typed sizes: any number in range, to the nearest half point
+      v = Math.round(parseFloat(sel.value) * 2) / 2;
+      if (!(v >= BOOK_MIN && v <= BOOK_MAX)) { sel.value = cur; return notify(`Size must be ${BOOK_MIN}–${BOOK_MAX} pt`); }
+      sel.value = v;
+    }
+    if (v === cur) return;
+    setType(ms, k, v);
     saveProject(); refresh();
   });
   refresh(goTo);
@@ -367,12 +412,16 @@ async function refresh(goTo) {
     return { ...c, title: fillText(c.title), html: tr.on && c.kind === 'chapter' ? await translateHtml(html, tr.from, tr.to, myWords) : html };
   }));
   if (my !== previewVersion || !bookView) return;
-  const out = await paginate(project.title, bookTagline(true), flow, bookSettings(true));
+  const ms = pvA4();
+  const ps = pageSettings(true, ms);
+  const out = await paginate(project.title, bookTagline(true), flow, ps, { manuscript: ms });
   if (my !== previewVersion || !bookView) return;
   starts = out.starts;
   lastPages = out.pages; lastFlow = flow.map(c => ({ ...c, html: unmark(c.html) }));
   fillJumpOptions();
-  bookView.show(out.pages, s, goTo ? out.starts[goTo] ?? 0 : undefined);
+  // the manuscript has no running headers, like the downloads
+  const shown = ms ? { ...ps, header: { ...ps.header, show: false } } : ps;
+  bookView.show(out.pages, shown, goTo ? out.starts[goTo] ?? 0 : bookView.ms === ms ? undefined : 0, ms);
   fillStartOptions();
   $('#pvBusy')?.classList.remove('on');
 }
@@ -389,10 +438,11 @@ function itemName(c) {
 function fillJumpOptions() {
   const sel = $('#pvJump');
   if (!sel) return;
+  const ms = pvA4(); // the manuscript has no covers
   sel.innerHTML = [
-    `<option value="0">Cover</option>`,
+    ...(ms ? [] : [`<option value="0">Cover</option>`]),
     ...chapters.filter(c => starts[c.id] != null).map(c => `<option value="${starts[c.id]}">${itemName(c)}</option>`),
-    `<option value="${lastPages.length - 1}">Back cover</option>`,
+    ...(ms ? [] : [`<option value="${lastPages.length - 1}">Back cover</option>`]),
   ].join('');
 }
 
@@ -734,7 +784,7 @@ function projectView() {
               <button class="btn" data-export="docx">DOCX</button>
               <button class="btn" data-export="doc">DOC</button>
             </div>
-            <span style="font-size:12px;color:var(--muted)">PDF opens the print dialog — choose “Save as PDF”. It matches the preview exactly.</span>
+            <span style="font-size:12px;color:var(--muted)">A4 manuscript: the book's text, font, spacing, indents, chapters, empty pages and page numbers, with no cover or running headers. PDF opens the print dialog; choose “Save as PDF”.</span>
           </div>
         </details>
 
@@ -1066,8 +1116,9 @@ async function doExport(kind, btn) {
   const label = btn.textContent; btn.textContent = 'Preparing…';
   try {
     if (!lastPages.length) await refresh();
-    const { title } = project, s = bookSettings(), tagline = bookTagline();
-    if (kind === 'pdf') exportPdf(title, lastPages, s);
+    // the downloads are the A4 manuscript, with its own font / size / spacing
+    const { title } = project, s = pageSettings(false, true), tagline = bookTagline();
+    if (kind === 'pdf') exportPdf(title, (await paginate(title, tagline, lastFlow, s, { manuscript: true })).pages, s);
     if (kind === 'doc') exportDoc(title, tagline, lastFlow, s);
     if (kind === 'docx') await exportDocx(title, tagline, lastFlow, s);
   } catch (e) { failed('Download', e); }
@@ -1228,7 +1279,8 @@ function deltaHtml(delta) {
 }
 // Set (or clear, value false) indents on every line of this kind: in the open
 // editor (one undo step, saved as usual) and in every other chapter.
-async function indentAllLike(quill, ch, kind, attrs) {
+// onlyHere: just this chapter (the ruler's "this chapter only" box).
+async function indentAllLike(quill, ch, kind, attrs, onlyHere = false) {
   let lines = 0;
   for (const line of quill.getLines(0, quill.getLength())) {
     const i = quill.getIndex(line);
@@ -1237,7 +1289,7 @@ async function indentAllLike(quill, ch, kind, attrs) {
   const Delta = Quill.import('delta');
   const changed = [];
   for (const c of chapters) {
-    if (c.id === ch.id || c.kind !== 'chapter' || !c.delta?.ops) continue;
+    if (onlyHere || c.id === ch.id || c.kind !== 'chapter' || !c.delta?.ops) continue;
     const out = new Delta();
     let text = '', hits = 0, lineOps = [];
     for (const op of c.delta.ops) {
@@ -1270,6 +1322,7 @@ async function indentAllLike(quill, ch, kind, attrs) {
     refresh();
   }
   const total = lines + changed.reduce((n, x) => n + x.hits, 0);
+  if (onlyHere) return notify(`Indent set on ${total} ${KIND_LABEL[kind][total === 1 ? 0 : 1]} in this chapter`);
   notify(`Indent set on ${total} ${KIND_LABEL[kind][total === 1 ? 0 : 1]} in ${changed.length + (lines ? 1 : 0)} ${changed.length + (lines ? 1 : 0) === 1 ? 'chapter' : 'chapters'}`);
 }
 
@@ -1282,6 +1335,7 @@ function indentRuler(quill, ch) {
   const ruler = document.createElement('div');
   ruler.className = 'ruler';
   ruler.innerHTML = `
+    <label class="r-only" title="Ticked: indents change only this chapter. Unticked: the whole book."><input type="checkbox" aria-label="Indent this chapter only"></label>
     <div class="r-track">
       <div class="r-ticks"></div>
       <span class="r-m r-first" data-m="first" title="First line indent" aria-label="First line indent"></span>
@@ -1293,6 +1347,11 @@ function indentRuler(quill, ch) {
   const wrap = ruler.parentElement, ed = quill.root, track = ruler.querySelector('.r-track');
   const guide = document.createElement('div'); guide.className = 'r-guide'; wrap.append(guide);
   const tip = ruler.querySelector('.r-tip');
+  // "this chapter only": remembered on this device
+  const only = ruler.querySelector('.r-only input');
+  only.checked = store.get('indent_here', false);
+  only.onchange = () => store.set('indent_here', only.checked);
+  const onlyHere = () => only.checked;
   const m = k => ruler.querySelector(`[data-m="${k}"]`);
   let W = 0, range = null, cur = { L: 0, R: 0, F: 0 };
 
@@ -1335,7 +1394,7 @@ function indentRuler(quill, ch) {
   };
   const applyIndent = attrs => {
     const kind = kindHere();
-    if (kind) return indentAllLike(quill, ch, kind, attrs);
+    if (kind) return indentAllLike(quill, ch, kind, attrs, onlyHere());
     quill.formatLine(range.index, range.length, attrs, 'user');
   };
   const snap = x => Math.round(x * 4) / 4; // 0.25 cm steps, like Docs
@@ -1366,7 +1425,7 @@ function indentRuler(quill, ch) {
     guide.style.top = ruler.offsetTop + ruler.offsetHeight + 'px';
     guide.classList.add('on');
     tip.textContent = (drag.k === 'left' ? `Left indent ${n.L} cm` : drag.k === 'first' ? `First line ${n.F} cm` : `Right indent ${n.R} cm`)
-      + (drag.all ? ` · every ${KIND_LABEL[drag.all][0]} in the book` : '');
+      + (drag.all ? ` · every ${KIND_LABEL[drag.all][0]} in ${onlyHere() ? 'this chapter' : 'the book'}` : '');
     tip.style.left = pos * PX_CM + 'px';
   };
   const end = e => {

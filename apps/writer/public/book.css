@@ -52,3 +52,11 @@
 .bp-back p { margin: 0 0 var(--ps); }
 .bp-back h1, .bp-back h2, .bp-back h3 { text-align: center; margin: 0 0 .6em; line-height: 1.25; }
 .bp-author { position: absolute; left: 60px; right: 60px; bottom: 120px; text-align: center; font-size: 1.15em; letter-spacing: .08em; font-variant: small-caps; }
+
+/* A4 manuscript (the downloads): 210 × 297 mm at 96 dpi, white, 1-inch margins */
+.bp-inner.ms { width: 794px; height: 1123px; background: #fff; color: #000; }
+.bp-inner.ms .bp-body { left: 96px; right: 96px; top: 96px; bottom: 96px; }
+.bp-inner.ms .bp-body img { max-height: 900px; }
+.bp-inner.ms .bp-zone { left: 96px; right: 96px; }
+.bp-inner.ms .bp-zone.top { top: 48px; }
+.bp-inner.ms .bp-zone.bottom { bottom: 48px; }
