@@ -231,7 +231,26 @@ The Silence remover opens over the editor, working directly on the video in the 
 - **Timeline colours:** gray = a removed silence, red = a removed unwanted part, red outline = an unwanted part found but not removed yet, red-and-gray stripes = a silence and an unwanted part covering the same time (labelled *Overlap*). The eye buttons sit on top of all of them.
 
 ### Timeline (bottom)
-The timeline is read from the props that drive the Remotion render: `work/edit.json`, `work/promo.json` (promo videos), `work/testimonial.json` (testimonial videos, the **Testimonial** composition, 1080 × 1920) or `work/alumni.json` (alumni stories, the **AlumniStory** composition, 1080 × 1920: shots on V1, whiteboard boards and B-roll on V2), so it shows the real edit at its real times. The newest file wins, except that an `edit.json` holding only footage cuts never hides a promo or testimonial layout. For a testimonial: V1 shows the shots (both speakers, speaker A or B), V2 the whiteboard panels and B-roll, CC the captions, A1 the voice and music. The live preview draws it with the Testimonial composition. Timeline changes (cut, delete, drop, colour) are refused there with a message; ask the AI editor. On the Testimonial and AlumniStory layouts the Edit tab changes the sound only: the Voice clip's volume (saved as `voiceVolume`, which the render applies to the source video) and the music volume, each with Undo. Other changes there go through the AI editor.
+The timeline is read from the props that drive the Remotion render: `work/edit.json`, `work/promo.json` (promo videos), `work/testimonial.json` (testimonial videos, the **Testimonial** composition, 1080 × 1920) or `work/alumni.json` (alumni stories, the **AlumniStory** composition, 1080 × 1920: shots on V1, whiteboard boards and B-roll on V2), so it shows the real edit at its real times. The newest file wins, except that an `edit.json` holding only footage cuts never hides a promo or testimonial layout. For a testimonial: V1 shows the shots (both speakers, speaker A or B), V2 the whiteboard panels and B-roll, CC the captions, A1 the voice and music. The live preview draws it with the Testimonial composition.
+
+**Editing a Testimonial / AlumniStory edit on the timeline** (everything with Undo / Redo, nothing sent to the AI editor):
+
+| Action | What happens |
+|---|---|
+| Drag a shot's edge **in** (V1) | That footage is cut out and the gap closes: everything after it (shots, B-roll, whiteboards and their drawing times, captions, sounds, elements) moves earlier. With magnetic off, the shot next to it takes over that time instead (nothing is cut). |
+| Drag a shot's edge **out** | Takes the time from the shot next to it; the last shot's end shows more of the source if there is more. |
+| Cut tool / Delete on a shot | Splits the shot (same framing, change it in the Edit tab) / cuts its footage out and closes the gap. |
+| Drag any other clip | Moves it (B-roll, whiteboards, captions, sounds, elements, PiP); its edges trim it, and B-roll / sounds / PiP keep their picture and sound in place. |
+| Cut tool on a caption | Shares its words out between the two pieces. |
+| Edit tab | Caption and whiteboard text, a shot's framing (and AlumniStory push-in) and look, voice / music / sound volume, fades and effects, element settings. |
+| Drop on V1 | Other footage goes in at the nearest change of shot, full frame with its sound; everything after moves later. |
+| Drop on V2 | B-roll over the speaker (video, or a photo). |
+| Drop on **PiP** (V3, every layout) | Picture in picture: a video (with its sound, volume 0–400 %) or image in a corner box, as an element: move, size, round corners, border, keyframes in the Edit tab. |
+| Drop audio on A1 / A2 | A sound on its own row; overlapping sounds stack on A3, A4… Long audio on A1 with no music yet becomes the music. |
+| Remove pauses / Find unwanted parts | Apply cuts the removed parts the same way. |
+| The corner logo | Shown on its own row for the whole video (`logo`, or `brandBug` in the Edit layout). Drag its edges to show it for part of the video (saved as its `start` / `end`), drag it to move it, Delete removes it; the Edit tab sets its place, size and opacity. Anything else drawn from a file with no times of its own also gets a row. |
+
+Footage cuts are saved as `srcParts` in the props: the parts of the source video that play, end to end, in source seconds (`remotion/src/srcparts.tsx`); a part with its own `src` is footage dropped on V1. The source file itself is never re-encoded, and the AI editor is told to keep `srcParts` (or apply it to the source if it rebuilds it).
 
 | Track | What is on it |
 |---|---|
@@ -369,7 +388,7 @@ The skill's rules apply throughout: SFX need your approval, the brand and whiteb
 - **Same skills, same gates:** it follows `D:\Editing\CLAUDE.md` and the long-form-whiteboard-animation skill exactly, and nothing is exported before you approve.
 - **Questions in the chat:** where it would normally ask in a pop-up, it asks in the chat as a numbered list with its default for each, then waits.
 - **Everything to review goes in `out/`:** storyboards, style frames, previews, finals, `.srt` files, B-roll thumbnails and SFX files. The page shows that folder automatically.
-- **One edit at a time across all videos:** storyboards and renders both rebuild `D:\Editing\public`, so they must not overlap. A second request is refused with a message naming the video in progress.
+- **Several videos at once, one job per video:** open each video in its own browser tab; the AI editor and exports run on all of them at the same time (each AI turn costs its own credits). Within one video, one job runs at a time. Renders can overlap because `D:\Editing\public` is only added to (each project's files sit under their own `projects/<name>/` path) and each render gets its own temp folder (`tools/common.py` `remotion_temp`), so one render's clean-up never deletes another's files. The speech engine (transcription) still does one video at a time, as it shares the graphics card.
 - **Each video remembers its conversation:** the chat is saved in `projects/<video>/work/editor/chat.jsonl` and the session in `work/editor/session.json`. You can close the page and continue later.
 
 ---
@@ -394,7 +413,7 @@ The skill's rules apply throughout: SFX need your approval, the brand and whiteb
 | "Could not connect" | Close the bridge window, double-click `start.cmd` again, then **Try again** |
 | The folder window doesn't appear | Check the taskbar. It can open behind the browser |
 | "The editor is not signed in to Claude yet" | Use **Sign in with Claude** at the top of the page |
-| "The editor is busy with …" | Another video is being edited; wait for it, or open that video and press **Stop** |
+| "The editor is still working on this video" | The AI editor or an export is already running on this video; wait for it, or press **Stop**. Other videos can be edited meanwhile |
 | New files don't appear | Switch to another tab or window and back (the lists reload when the page comes back into view), or reload the page |
 | The chat has gone off track | **New conversation**; the project files stay as they are |
 

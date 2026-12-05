@@ -355,7 +355,14 @@ function TopicForm({ page, draft, onClose, onSave, onRemove, onDone }: { page: P
   const repeating = d.repeat !== 'none';
   useEffect(() => {
     if (!draft.script_id) return;
-    supabase().from('studio_scripts').select('*').eq('id', draft.script_id).maybeSingle().then(({ data }) => setScript((data as Script) ?? null));
+    // The newest version of that script (hand edits and rewrites make new versions).
+    const sb = supabase();
+    sb.from('studio_scripts').select('root_id').eq('id', draft.script_id).maybeSingle().then(({ data }) => {
+      const root = (data as { root_id?: string } | null)?.root_id;
+      if (!root) return setScript(null);
+      sb.from('studio_scripts').select('*').eq('root_id', root).order('version', { ascending: false }).limit(1).maybeSingle()
+        .then(({ data: last }) => setScript((last as Script) ?? null));
+    });
   }, [draft.script_id]);
   const run = async (fn: () => Promise<void>) => {
     if (busy) return;

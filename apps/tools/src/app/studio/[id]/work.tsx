@@ -11,10 +11,17 @@ import { safeUrl } from '@/lib/studio/safety';
 import { useEffect, useState } from 'react';
 import { ArrowLeft, Check, ChevronDown, Copy, Lightbulb, Sparkles, Star, ThumbsDown, ThumbsUp } from 'lucide-react';
 import { api, errorText, supabase } from '@/lib/studio/client';
-import { LONG_LENGTHS, PLATFORM_HINTS, PLATFORM_OPTIONS, REDDIT_REPLY, SHORT_LENGTHS, kindOf, lengthLabel, scriptLanguages, type Page, type Script, type Source, type Topic } from '@/lib/studio/shared';
+import { LONG_LENGTHS, PLATFORM_HINTS, PLATFORM_OPTIONS, PROMO, PROMO_LENGTHS, PROMO_STYLES, REDDIT_REPLY, SHORT_LENGTHS, kindOf, lengthLabel, scriptLanguages, type Page, type PromoStyle, type Script, type Source, type Topic } from '@/lib/studio/shared';
 import { ago, btn, btnGhost, ErrorNote, field, label, Spinner } from '../ui';
 
 const STEPS = ['Platforms', 'Topic', 'Script'];
+// A promo video's step 2 asks for its details instead of a topic.
+const PROMO_STEPS = ['Platforms', 'Details', 'Script'];
+// What the promo is about: one free-text box the team fills in. Sent as the script's only source (so a revision keeps it).
+const promoStyleText = (st: PromoStyle | null) => {
+  const x = PROMO_STYLES.find((y) => y.key === st);
+  return x ? `Promo style: ${x.label}. ${x.hint}. Always open with the story.` : '';
+};
 // The model cites its sources as [n7]; those markers mean nothing on screen.
 const plain = (t?: string) => (t ?? '').replace(/\s*\[[a-z]{1,3}\d+\]/gi, '');
 
@@ -36,6 +43,9 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
   const [language, setLanguage] = useState(page.languages[0] ?? 'English');
   const [lengthShort, setLengthShort] = useState(45); // Shorts / Reels, seconds
   const [lengthLong, setLengthLong] = useState(180); // YouTube long format, seconds
+  const [lengthPromo, setLengthPromo] = useState(30); // Promo video, seconds
+  const [promoStyle, setPromoStyle] = useState<PromoStyle | null>(null); // asked once Promo video is picked
+  const [promo, setPromo] = useState('');
   const [thin, setThin] = useState(false); // the script was written without solid sources
   const [stage, setStage] = useState(''); // what the AI is doing right now
   const [drafts, setDrafts] = useState<Draft[]>([]);
@@ -142,6 +152,29 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
       refreshSide();
     });
 
+  // A promo video: no topic research and no sources. The team's details become the script's one
+  // source, and the script is written from them straight away.
+  const isPromo = platforms.includes(PROMO);
+  const promoReady = promo.trim().length >= 10;
+  const makePromo = () =>
+    run('script', async () => {
+      setStage('Writing your promo script…');
+      const style = PROMO_STYLES.find((x) => x.key === promoStyle);
+      const text = promo.trim();
+      const first = text.split('\n')[0].replace(/\s+/g, ' ').trim();
+      const name = first.length > 80 ? `${first.slice(0, 77).replace(/\s+\S*$/, '')}…` : first;
+      const source: Source = { id: 'p1', kind: 'own', title: `Promo details: ${name}`.slice(0, 300), snippet: [style && `Style: ${style.label} (${style.hint}).`, text].filter(Boolean).join('\n').slice(0, 6000) };
+      const topic = `Promo: ${name}`.slice(0, 200);
+      const r = await api<{ script: Script }>('script', { pageId: page.id, topic, language, lengthS: lengthPromo, instruction: promoStyleText(promoStyle), sources: [source], platform: PROMO });
+      setThin(false);
+      setTopic(topic);
+      setDrafts([newDraft(PROMO, [r.script])]);
+      setTab(0);
+      setStep(3);
+      embed?.onWritten?.({ topic, platforms: [PROMO], scriptId: r.script.id });
+      refreshSide();
+    });
+
   // Feedback on the script on screen: a thumb, a note and a star rating, all about the whole script.
   const saveFeedback = async (d: Draft): Promise<number> => {
     const sb = supabase();
@@ -174,9 +207,23 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
       const sentiment = d.thumb ?? (d.rating >= 4 ? 'up' : d.rating > 0 && d.rating <= 2 ? 'down' : null);
       const feedback = sentiment || d.note.trim() ? [{ section: 'overall', sentiment, note: d.note.trim() }] : [];
       await saveFeedback(d);
-      const r = await api<{ script: Script }>('script', { pageId: page.id, reviseOf: script.id, feedback, instruction: '', platform: d.platform, opinion, replyTo: d.platform === REDDIT_REPLY ? replyTo : undefined });
+      const r = await api<{ script: Script }>('script', { pageId: page.id, reviseOf: script.id, feedback, instruction: d.platform === PROMO ? promoStyleText(promoStyle) : '', platform: d.platform, opinion, replyTo: d.platform === REDDIT_REPLY ? replyTo : undefined });
       setDrafts((all) => all.map((x, i) => (i === tab ? { ...x, versions: [...x.versions, r.script], active: x.versions.length, thumb: null, note: '', rating: 0 } : x)));
       refreshSide();
+    });
+
+  // A hand edit of the script on screen: saved as a new version and taken as feedback (the server
+  // works out what the edit teaches and every later script follows it).
+  const saveEdit = (parts: EditParts) =>
+    new Promise<boolean>((done) => {
+      let ok = false;
+      run('edit', async () => {
+        const r = await api<{ script: Script; lesson: string }>('script.edit', { pageId: page.id, scriptId: script.id, platform: cur.platform, ...parts });
+        setDrafts((all) => all.map((x, i) => (i === tab ? { ...x, versions: [...x.versions, r.script], active: x.versions.length, thumb: null, note: '', rating: 0 } : x)));
+        setNotice(`Saved as version ${r.script.version}. ${r.lesson ? `The writer learned: ${r.lesson}` : 'The writer will learn from your edit.'}`);
+        refreshSide();
+        ok = true;
+      }).then(() => done(ok));
     });
 
   const open = (s: Script) =>
@@ -196,12 +243,18 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
     setThin(false);
     setOpinion('');
     setReplyTo('');
+    setPromo('');
     setNotice('');
     setError('');
   };
   const canGo = (n: number) => n === 1 || (n === 2 && platforms.length > 0) || (n === 3 && drafts.length > 0);
   const h2 = 'text-2xl font-semibold tracking-tight';
-  const togglePlatform = (p: string) => setPlatforms((all) => PLATFORM_OPTIONS.filter((x) => (x === p ? !all.includes(x) : all.includes(x))));
+  // A promo video is written on its own: picking it clears the others, and picking another clears it.
+  const togglePlatform = (p: string) => setPlatforms((all) => {
+    if (p === PROMO) return all.includes(PROMO) ? [] : [PROMO];
+    return PLATFORM_OPTIONS.filter((x) => x !== PROMO && (x === p ? !all.includes(x) : all.includes(x)));
+  });
+  const steps = isPromo ? PROMO_STEPS : STEPS;
 
   return (
     <div>
@@ -237,11 +290,11 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
       {/* ── Create ── */}
       <div hidden={view !== 'create'} className="space-y-8">
         <ol className="flex items-center" aria-label="Steps">
-          {STEPS.map((name, i) => {
+          {steps.map((name, i) => {
             const n = i + 1;
             const state = step === n ? 'active' : n < step ? 'done' : 'todo';
             return (
-              <li key={name} className={`flex items-center min-w-0 ${i < STEPS.length - 1 ? 'flex-1' : ''}`}>
+              <li key={n} className={`flex items-center min-w-0 ${i < steps.length - 1 ? 'flex-1' : ''}`}>
                 <button
                   disabled={!canGo(n) || !!busy}
                   onClick={() => setStep(n)}
@@ -253,19 +306,19 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
                   </span>
                   <span className={`text-sm whitespace-nowrap hidden sm:inline ${state === 'active' ? 'font-semibold text-st-ink' : ''} ${state === 'done' ? 'text-st-ink/80' : ''} ${state === 'todo' ? 'text-st-mute' : ''}`}>{name}</span>
                 </button>
-                {i < STEPS.length - 1 && <span aria-hidden className={`flex-1 h-px mx-2 sm:mx-3 ${n < step ? 'bg-18-orange/40' : 'bg-st-line'}`} />}
+                {i < steps.length - 1 && <span aria-hidden className={`flex-1 h-px mx-2 sm:mx-3 ${n < step ? 'bg-18-orange/40' : 'bg-st-line'}`} />}
               </li>
             );
           })}
         </ol>
-        <p className="sm:hidden -mt-5 text-xs text-st-mute" aria-hidden>Step {step} of {STEPS.length} · <span className="text-st-ink font-medium">{STEPS[step - 1]}</span></p>
+        <p className="sm:hidden -mt-5 text-xs text-st-mute" aria-hidden>Step {step} of {steps.length} · <span className="text-st-ink font-medium">{steps[step - 1]}</span></p>
 
         {/* 1. Where it will be posted */}
         {step === 1 && (
           <section>
             <h2 className={h2}>Where will this be posted?</h2>
-            <p className="text-st-mute mt-1.5">Pick one or more. We write a version for each platform.</p>
-            <div className="mt-6 grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-4 gap-3" role="group" aria-label="Platforms">
+            <p className="text-st-mute mt-1.5">Pick one or more. We write a version for each platform. A promo video is written on its own.</p>
+            <div className="mt-6 grid grid-cols-1 min-[480px]:grid-cols-2 lg:grid-cols-5 gap-3" role="group" aria-label="Platforms">
               {PLATFORM_OPTIONS.map((p) => {
                 const on = platforms.includes(p);
                 return (
@@ -300,15 +353,80 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
                 </div>
               </div>
             )}
+            {isPromo && (
+              <div className="mt-5 rounded-xl bg-st-surface p-4 md:p-5">
+                <p className="text-sm font-medium" id="promo-q">How should the promo be told?</p>
+                <p className="text-xs text-st-mute mt-0.5">Both open with a story and then turn into the promotion.</p>
+                <div className="mt-3 grid sm:grid-cols-2 gap-2" role="radiogroup" aria-labelledby="promo-q">
+                  {PROMO_STYLES.map((x) => (
+                    <button
+                      key={x.key}
+                      role="radio"
+                      aria-checked={promoStyle === x.key}
+                      onClick={() => setPromoStyle(x.key)}
+                      className={`text-left rounded-lg border px-4 py-3 min-h-[40px] text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-18-orange/40 ${promoStyle === x.key ? 'border-18-orange bg-18-orange/10' : 'border-st-line bg-white hover:bg-st-surface'}`}
+                    >
+                      <span className="block font-medium">{x.label}</span>
+                      <span className="block text-xs text-st-mute mt-0.5">{x.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
             <div className="mt-6 flex items-center gap-3">
-              <button onClick={() => setStep(2)} disabled={!platforms.length || (platforms.includes('Reddit post') && !redditMode)} className={btn}>Continue</button>
-              <span className="text-sm text-st-mute">{!platforms.length ? 'Pick at least one' : platforms.includes('Reddit post') && !redditMode ? 'Choose post or reply' : `${platforms.length} selected`}</span>
+              <button onClick={() => setStep(2)} disabled={!platforms.length || (platforms.includes('Reddit post') && !redditMode) || (isPromo && !promoStyle)} className={btn}>Continue</button>
+              <span className="text-sm text-st-mute">{!platforms.length ? 'Pick at least one' : platforms.includes('Reddit post') && !redditMode ? 'Choose post or reply' : isPromo && !promoStyle ? 'Choose how it is told' : isPromo ? 'Promo video' : `${platforms.length} selected`}</span>
             </div>
           </section>
         )}
 
+        {/* 2 (promo). The details the script is written from */}
+        {step === 2 && isPromo && (
+          <section className="max-w-2xl">
+            <h2 className={h2}>Tell us about it</h2>
+            <p className="text-st-mute mt-1.5">The script is written only from what you write here: no research. It opens with a story and turns into the promotion{promoStyle === 'story' ? ', told mostly as a story' : promoStyle === 'promo' ? ', with a short story and then a direct pitch' : ''}.</p>
+            <label className="sr-only" htmlFor="promo-text">What are you promoting</label>
+            <textarea
+              id="promo-text"
+              rows={8}
+              value={promo}
+              maxLength={5000}
+              onChange={(e) => setPromo(e.target.value)}
+              placeholder={'What you are promoting, what it offers, who it is for, any price, dates or offer, what people should do, and a real story to start from if you have one.\n\ne.g. 18startup Founder Bootcamp, a 6-week online program for first-time founders. Weekly mentor calls, a pitch to 20 investors on demo day. ₹4,999, 50% off till 15 December. Register at 18startup.com/bootcamp. Story: Ravi quit his job and built alone for 8 months before he found us.'}
+              className={`${field} mt-5`}
+            />
+            <div className="mt-4 grid sm:grid-cols-2 gap-3">
+              <div>
+                <label className={label} htmlFor="promo-len">Duration</label>
+                <select id="promo-len" value={lengthPromo} onChange={(e) => setLengthPromo(Number(e.target.value))} className={field}>
+                  {PROMO_LENGTHS.map((n) => <option key={n} value={n}>{n < 60 ? `${n} seconds` : n % 60 ? `${Math.floor(n / 60)} min ${n % 60} s` : `${n / 60} min`}</option>)}
+                </select>
+              </div>
+              <div>
+                <label className={label} htmlFor="promo-lang">Language</label>
+                <select id="promo-lang" value={language} onChange={(e) => setLanguage(e.target.value)} className={field}>
+                  {languageOptions.map((l) => <option key={l}>{l}</option>)}
+                </select>
+              </div>
+            </div>
+            <div className="mt-6 flex flex-wrap items-center gap-2">
+              <button onClick={() => setStep(1)} disabled={!!busy} className={btnGhost}><ArrowLeft size={14} aria-hidden /> Back</button>
+              <button onClick={makePromo} disabled={!promoReady || !!busy} className={btn}>
+                {busy === 'script' ? <Spinner /> : <Sparkles size={16} aria-hidden />} {busy === 'script' ? 'Writing…' : 'Write promo script'}
+              </button>
+              {!promoReady && <span className="text-sm text-st-mute">Write what you are promoting first</span>}
+            </div>
+            {busy === 'script' && (
+              <div className="mt-5 rounded-xl bg-st-surface px-5 py-4 flex items-center gap-3" aria-live="polite">
+                <Spinner />
+                <p className="text-sm">{stage} <span className="text-st-mute">This takes up to a minute: keep this screen open.</span></p>
+              </div>
+            )}
+          </section>
+        )}
+
         {/* 2. What it is about */}
-        {step === 2 && (
+        {step === 2 && !isPromo && (
           <section className="max-w-2xl">
             <h2 className={h2}>What is it about?</h2>
             <p className="text-st-mute mt-1.5">Type a topic, or paste a description, an article or your notes. We find the sources, choose the strongest angle and write the script.</p>
@@ -431,7 +549,7 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
               </div>
             )}
 
-            <ScriptView script={script} />
+            <ScriptView key={script.id} script={script} platform={cur.platform} busy={busy === 'edit'} onSave={saveEdit} />
 
             {Array.isArray(script.sources) && script.sources.length > 0 && <SourceList sources={script.sources as Source[]} title="Sources used" />}
 
@@ -483,15 +601,54 @@ export default function Work({ page, view, onOpened, embed }: { page: Page; view
 
 // The whole script as one piece, the way it is spoken: no labels for hook, body or
 // ending. Each spoken line sits on its own line.
-function ScriptView({ script }: { script: Script }) {
-  const full = [script.hook, script.body, script.conclusion, script.cta].map((t) => (t ?? '').trim()).filter(Boolean).join('\n');
+type EditParts = { hook: string; body: string; conclusion: string; cta: string };
+// What each part is called for the format it was written for.
+const partLabels = (platform: string): Record<keyof EditParts, string> => {
+  const k = kindOf(platform);
+  return {
+    hook: k === 'reddit' ? 'Title' : k === 'whatsapp' || k === 'redditReply' ? 'Opening line' : 'Hook',
+    body: k === 'reddit' || k === 'redditReply' ? 'Post' : k === 'whatsapp' ? 'Message' : 'Body',
+    conclusion: k === 'reddit' ? 'TL;DR' : 'Ending',
+    cta: k === 'reddit' || k === 'redditReply' ? 'Closing question' : 'Call to action',
+  };
+};
+
+// The script, editable in place: click any line and type. Each part (hook, body, ending, call to
+// action) is its own box drawn like plain text; once something changes, Save edit makes a new version
+// and teaches the writer, and Discard puts it back.
+function ScriptView({ script, platform = '', busy, onSave }: { script: Script; platform?: string; busy?: boolean; onSave?: (p: EditParts) => Promise<boolean> }) {
+  const orig: EditParts = { hook: script.hook ?? '', body: script.body ?? '', conclusion: script.conclusion ?? '', cta: script.cta ?? '' };
+  const [parts, setParts] = useState<EditParts>(orig);
+  const keys = Object.keys(orig) as (keyof EditParts)[];
+  const full = keys.map((k) => parts[k].trim()).filter(Boolean).join('\n');
   const words = full.split(/\s+/).filter(Boolean).length;
+  const labels = partLabels(platform);
+  const changed = keys.some((k) => parts[k].trim() !== orig[k].trim());
+  const shown = keys.filter((k) => onSave || parts[k].trim());
   return (
     <div className="rounded-xl bg-st-surface p-5 md:p-8">
-      <div className="max-w-prose whitespace-pre-wrap text-[16px] leading-8 text-st-ink">{full}</div>
+      {onSave && <p className="text-xs text-st-mute mb-3">Click any line to edit it. Your edits teach the writer.</p>}
+      <div className="max-w-prose text-[16px] leading-8 text-st-ink">
+        {onSave ? shown.map((k) => (
+          <textarea key={k} aria-label={labels[k]} title={labels[k]} value={parts[k]} disabled={busy}
+            onChange={(e) => setParts((x) => ({ ...x, [k]: e.target.value }))}
+            placeholder={`${labels[k]} (empty)`}
+            rows={Math.max(1, parts[k].split('\n').length)}
+            style={{ fieldSizing: 'content' } as React.CSSProperties}
+            className="block w-full resize-none bg-transparent border-0 rounded-md px-1 -mx-1 py-0 text-[16px] leading-8 text-st-ink placeholder:text-st-mute/60 hover:bg-white/70 focus:bg-white focus:outline-none focus:ring-2 focus:ring-18-orange/30 transition" />
+        )) : <div className="whitespace-pre-wrap">{full}</div>}
+      </div>
       <div className="mt-5 pt-4 border-t border-st-line flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-st-mute">{words} words</span>
-        <CopyButton text={full} label="Copy script" />
+        <span className="flex flex-wrap items-center gap-2">
+          {onSave && changed && <>
+            <button onClick={() => setParts(orig)} disabled={!!busy} className={btnGhost}>Discard</button>
+            <button onClick={() => onSave(parts)} disabled={!!busy || (!parts.hook.trim() && !parts.body.trim())} className={btn}>
+              {busy ? <Spinner /> : <Check size={15} aria-hidden />} {busy ? 'Saving…' : 'Save edit'}
+            </button>
+          </>}
+          <CopyButton text={full} label="Copy script" />
+        </span>
       </div>
     </div>
   );

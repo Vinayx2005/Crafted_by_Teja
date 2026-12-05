@@ -340,6 +340,19 @@ export function ElementPanel({ el, onSet, clock, frame, onLayer, images }: {
           <Pick label="Fit" value={s('fit', 'contain')} options={[['contain', 'Whole image'], ['cover', 'Fill the box']]} onChange={(v) => set('fit', v)} />
         </section>
       )}
+      {kind === 'video' && (
+        <section className="space-y-2" aria-label="Picture in picture">
+          <h3 className={h3}>Picture in picture</h3>
+          <Row label="Volume" value={n('volume', 1)} min={0} max={4} step={0.01} shown={(v) => (v > 0 ? `${Math.round(v * 100)}%` : 'Muted')} onChange={(v) => set('volume', v)} />
+          <Row label="Corner radius" value={n('radius', 24)} min={0} max={Math.round(Math.min(n('w', 400), n('h', 400)) / 2)} step={1} shown={px} onChange={(v) => set('radius', v)} />
+          <Toggle label="Border" on={!!el.line && el.line !== 'none'} onToggle={(on) => set('line', on ? '#FFFFFF' : null)}>
+            <Color label="Border colour" value={s('line', '#FFFFFF')} onChange={(v) => set('line', v)} />
+            <Row label="Border width" value={n('lineW', 6)} min={1} max={30} step={1} shown={px} onChange={(v) => set('lineW', v)} />
+          </Toggle>
+          <Pick label="Fit" value={s('fit', 'cover')} options={[['cover', 'Fill the box'], ['contain', 'Whole picture']]} onChange={(v) => set('fit', v)} />
+          <p className="text-[11px] text-st-mute">Starts {n('from', 0).toFixed(1)} s into the clip. Drag its edges on the timeline to trim it.</p>
+        </section>
+      )}
       {kind === 'background' && (
         <section className="space-y-2" aria-label="Background">
           <h3 className={h3}>Background</h3>

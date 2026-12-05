@@ -75,6 +75,16 @@ const FORMATS: Record<Kind, { role: string; length: (s: number) => string; parts
     style: 'Plain text only: conversational, no hashtags, no emojis, no sales language, no links unless the team asked for one. Never lecture.',
     spoken: false,
   },
+  promo: {
+    role: 'You are the scriptwriter for promotional videos. Every promo you write opens as a story and then turns into the promotion, so it never feels like an advert from the first second.',
+    length: (s) => `Length: about ${s} seconds when spoken, roughly ${wordsFor(s)} words in total across all four parts.`,
+    parts: `- hook: the first 3 to 5 seconds, and it is always the start of a story: a person, a moment, a struggle or a "what if" the viewer recognises. Never open with the product name, an offer, a greeting or "In this video".
+- body: short spoken lines, one per line, in the order they are said. First the story: who, what happened, what was hard or what changed. Then the turn: the line where the story meets what is being promoted. Then what it offers, using only the details the team gave (who it is for, the benefits, the offer, the dates). Follow the STYLE in the promo details: in the storytelling way the story is most of the script and the promotion arrives late and gently; in the promotional way the story is a short opening (two to four lines) and most of the script is a clear, direct pitch.
+- conclusion: one or two lines that tie the story's ending to the promise of what is being promoted.
+- cta: the exact action the team asked for (with the link, number or deadline exactly as given). If none was given, one simple, natural ask.`,
+    style: 'Write for the ear: short sentences, plain words, real emotion, no hype words, no hashtags, no emojis, no stage directions. The facts about the offer (names, prices, dates, numbers) come only from the promo details: never invent any.',
+    spoken: true,
+  },
   whatsapp: {
     role: 'You write messages that a page posts in WhatsApp groups and communities.',
     length: () => 'Length: 40 to 120 words in total across all four parts.',
@@ -295,6 +305,18 @@ ${f.parts}
 - ${f.style}
 
 Return JSON only: {"hook":"","body":"","conclusion":"","cta":""}`;
+}
+
+// A script the team edited by hand: what the change says about how they want this brand to sound.
+export function editLessonPrompt(before: Record<string, string>, after: Record<string, string>, platform?: string): string {
+  const show = (o: Record<string, string>) => ['hook', 'body', 'conclusion', 'cta'].map((k) => `${k.toUpperCase()}:\n${o[k] ?? ''}`).join('\n\n');
+  return `A content team edited an AI-written ${platform || 'script'} by hand. Compare the two versions and say what the edit teaches about how they want their scripts written, as rules a writer can follow next time (tone, length, wording, structure, what to cut or add). Generalise: do not repeat this script's topic or facts. Ignore tiny typo fixes. If the edit only fixes facts or typos, say so in one short rule.
+
+${untrusted('AI VERSION', show(before))}
+
+${untrusted('TEAM VERSION', show(after))}
+
+Return JSON only: {"lesson":"one to three short rules, under 400 characters in all"}`;
 }
 
 export function revisePrompt(a: { page: Page; script: Script; feedback: FeedbackInput[]; sources: Source[]; learned: string; brief?: string; instruction?: string; platform?: string; opinion?: string; replyTo?: string; knowledge?: string }): string {

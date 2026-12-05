@@ -9,7 +9,7 @@ import { MAX_REVIEW_WORDS, parseReview, reviewPrompt } from '@/lib/studio/unwant
 import * as knowledge from '@/lib/studio/knowledge';
 import { knowledgeFor } from '@/lib/studio/knowledge';
 import { findChannels, googleNews, googleTrends, hackerNews, hasYouTube, langCode, recentVideos, shortQuery, suggestions, topVideos, wikipedia, withFallback, type Source } from '@/lib/studio/sources';
-import { competitorBrief, ideasPrompt, keywordsPrompt, learnedBlock, planPrompt, playbookPrompt, playbookText, readReelPrompt, revisePrompt, scriptPrompt, summarisePrompt, trendsPrompt, watchPrompt } from '@/lib/studio/prompts';
+import { competitorBrief, editLessonPrompt, ideasPrompt, keywordsPrompt, learnedBlock, planPrompt, playbookPrompt, playbookText, readReelPrompt, revisePrompt, scriptPrompt, summarisePrompt, trendsPrompt, watchPrompt } from '@/lib/studio/prompts';
 import { ALL_FORMATS, VIRAL, kindOf, lengthsFor, type Competitor, type FeedbackInput, type Page, type Playbook, type Script, type Summary, type Topic, type Video } from '@/lib/studio/shared';
 
 export const maxDuration = 60;
@@ -298,6 +298,35 @@ async function script(b: any, who: string) {
   return { script: row };
 }
 
+// The team edited a script by hand. The edit is saved as a new version, and it is feedback: the AI
+// reads what the change teaches (one to three rules) and that goes into every later prompt, with a
+// short before / after of the part that changed.
+const PARTS = ['hook', 'body', 'conclusion', 'cta'] as const;
+async function scriptEdit(b: any, who: string) {
+  const page = await pageOf(b.pageId);
+  const [prev] = await rows<Script>(`studio_scripts?select=*&id=eq.${uuid(b.scriptId)}`);
+  if (!prev || prev.page_id !== page.id) throw new HttpError(404, 'Not found.');
+  const next = Object.fromEntries(PARTS.map((k) => [k, (typeof b[k] === 'string' ? b[k] : '').replace(/\r\n/g, '\n').trim().slice(0, 20000)])) as Record<(typeof PARTS)[number], string>;
+  const before = Object.fromEntries(PARTS.map((k) => [k, String(prev[k] ?? '').trim()])) as Record<(typeof PARTS)[number], string>;
+  const changed = PARTS.filter((k) => next[k] !== before[k]);
+  if (!changed.length) throw new HttpError(400, 'Nothing was changed.');
+  if (!next.hook && !next.body) throw new HttpError(400, 'The script cannot be empty.');
+  const platform = ALL_FORMATS.find((p) => p === b.platform) ?? '';
+  const lesson = await askJson<{ lesson?: unknown }>(editLessonPrompt(before, next, platform), { timeoutMs: 25_000, noThink: true })
+    .then((r) => text(r.lesson).slice(0, 450))
+    .catch(() => '');
+  const [top] = await rows<{ version: number }>(`studio_scripts?select=version&root_id=eq.${prev.root_id}&order=version.desc&limit=1`);
+  const [row] = await insert<Script>('studio_scripts', {
+    id: randomUUID(), page_id: page.id, root_id: prev.root_id, version: (top?.version ?? prev.version) + 1,
+    topic: prev.topic, language: prev.language, length_s: prev.length_s, sources: prev.sources, created_by: who, ...next,
+  });
+  const clip = (t: string, n: number) => (t.length > n ? `${t.slice(0, n - 1)}…` : t).replace(/\s+/g, ' ');
+  const diff = changed.map((k) => `${k}: "${clip(before[k], 120)}" became "${clip(next[k], 120)}"`).join('; ');
+  const note = `The team rewrote this by hand.${lesson ? ` What to do: ${lesson}` : ''} (${diff})`.slice(0, 1000);
+  await insert('studio_feedback', { script_id: row.id, page_id: page.id, section: changed.length === 1 ? changed[0] : 'overall', sentiment: null, note, created_by: who });
+  return { script: row, lesson };
+}
+
 // ─── Competition tab ───────────────────────────────────────────────────
 async function search(b: any) {
   const term = str(b.term, 200);
@@ -519,6 +548,7 @@ const ACTIONS: Record<string, Def> = {
   'knowledge.update': { need: 'editor', ref: brandRef, run: (b) => knowledge.update(b) },
   'knowledge.delete': { need: 'editor', ref: brandRef, run: (b) => knowledge.del(b) },
   script: { need: 'editor', ref: (b) => ({ ...brandRef(b), ...(b.reviseOf ? { scriptId: String(b.reviseOf) } : {}) }), run: (b, p) => script(b, who(p)) },
+  'script.edit': { need: 'editor', ref: (b) => ({ ...brandRef(b), scriptId: String(b.scriptId ?? '') }), run: (b, p) => scriptEdit(b, who(p)) },
   playbook: { need: 'viewer', ref: brandRef, run: (b) => getPlaybook(b) },
   // The daily job may refresh competitors and rebuild the playbook, and nothing else.
   fetchVideos: { need: 'editor', cron: true, ref: competitorRef, run: (b) => fetchVideos(b) },

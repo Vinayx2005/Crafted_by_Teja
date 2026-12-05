@@ -64,7 +64,12 @@ type Detail = {
   captionReview?: { text: string; modified: number } | null; // work/caption_review.md, the per-cue before/after table
   running: boolean; busyElsewhere: string | null;
 };
-type Ev = { at: number; kind: 'user' | 'assistant' | 'tool' | 'done' | 'error' | 'note' | 'state'; text?: string; name?: string; ok?: boolean; cost?: number | null; seconds?: number; running?: boolean };
+type Ev = { at: number; kind: 'user' | 'assistant' | 'tool' | 'done' | 'error' | 'note' | 'state' | 'queue' | 'progress'; text?: string; name?: string; ok?: boolean; cost?: number | null; seconds?: number; running?: boolean; items?: Queued[] } & Partial<Progress>;
+// How far the AI editor's current turn is: the steps it reports (done of total, the step now running),
+// and how long this video's changes usually take (seconds), for an estimate before the first report.
+type Progress = { done: number; total: number; label: string; started: number; typical: number };
+// A message sent while the editor was busy: it waits in the bridge and is sent when this video is free.
+type Queued = { qid: string; text: string; at: number };
 type Conn = 'checking' | 'offline' | 'token' | 'ok';
 
 // ---------- bridge client ----------
@@ -162,7 +167,7 @@ function Offline({ onRetry }: { onRetry: () => void }) {
 // new folder); the whole edit then happens in that folder.
 function Editor({ bridge, actions, onProjectOpen }: { bridge: Bridge; actions: HTMLElement | null; onProjectOpen?: (open: boolean) => void }) {
   const [projects, setProjects] = useState<Project[] | null>(null);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string[]>([]); // projects the AI editor or an export is working on now
   // A reload keeps the open project (this tab only: coming to the Video Editor again starts on the projects page).
   const [selected, setSelected] = useState(() => { try { return sessionStorage.getItem('studio-editor-open') ?? ''; } catch { return ''; } });
   useEffect(() => { try { if (selected) sessionStorage.setItem('studio-editor-open', selected); else sessionStorage.removeItem('studio-editor-open'); } catch {} }, [selected]);
@@ -171,9 +176,9 @@ function Editor({ bridge, actions, onProjectOpen }: { bridge: Bridge; actions: H
 
   const load = useCallback(async () => {
     try {
-      const r = await bridge.call<{ projects: Project[]; busy: string | null }>('/api/projects');
+      const r = await bridge.call<{ projects: Project[]; busy: string[] | string | null }>('/api/projects');
       setProjects(r.projects);
-      setBusy(r.busy);
+      setBusy(Array.isArray(r.busy) ? r.busy : r.busy ? [r.busy] : []);
       setSelected((s) => (s && r.projects.some((p) => p.id === s) ? s : ''));
     } catch (e) { setError((e as Error).message); }
   }, [bridge]);
@@ -231,7 +236,7 @@ const ago = (t: number) => {
 };
 
 function ProjectsHome({ projects, busy, bridge, createButton, onOpen, onChanged }: {
-  projects: Project[] | null; busy: string | null; bridge: Bridge; createButton: React.ReactNode; onOpen: (id: string) => void; onChanged: () => void;
+  projects: Project[] | null; busy: string[]; bridge: Bridge; createButton: React.ReactNode; onOpen: (id: string) => void; onChanged: () => void;
 }) {
   const [ask, dialog] = useConfirm();
   const [error, setError] = useState('');
@@ -262,7 +267,7 @@ function ProjectsHome({ projects, busy, bridge, createButton, onOpen, onChanged 
               <h3 className="truncate font-semibold">{p.name}</h3>
               <p className="mt-0.5 truncate text-xs text-st-mute" title={p.dir}>{p.group ? `${p.group} · ` : ''}{p.dir}</p>
               <p className="mt-2 text-sm">
-                {status(p)}{busy === p.id && <span className="ml-1.5 rounded-full bg-18-orange/10 text-18-orange px-2 py-0.5 text-[11px] font-medium">working now</span>}
+                {status(p)}{busy.includes(p.id) && <span className="ml-1.5 rounded-full bg-18-orange/10 text-18-orange px-2 py-0.5 text-[11px] font-medium">working now</span>}
               </p>
               <p className="mt-1 text-xs text-st-mute">{p.footage} {p.footage === 1 ? 'video' : 'videos'} of footage · Edited {ago(p.updated)}</p>
             </button>
@@ -414,6 +419,8 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
   const [d, setD] = useState<Detail | null>(null);
   const [timeline, setTimeline] = useState<{ file: string | null; composition?: string; modified?: number; data: Record<string, unknown> | null; silence?: SilenceSource | null; unwanted?: SilenceSource | null } | null>(null);
   const [events, setEvents] = useState<Ev[]>([]);
+  const [queue, setQueue] = useState<Queued[]>([]);
+  const [progress, setProgress] = useState<Progress | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const [tlNote, setTlNote] = useState<{ text: string; error?: boolean; undo?: boolean } | null>(null);
@@ -527,13 +534,16 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
   // Chat history, then live updates from the bridge.
   useEffect(() => {
     let live = true;
-    bridge.call<{ events: Ev[]; running: boolean }>(`/api/p/chat?id=${encodeURIComponent(id)}`).then((r) => { if (live) { setEvents(r.events); setRunning(r.running); } }).catch((e) => setError(e.message));
+    bridge.call<{ events: Ev[]; running: boolean; queue?: Queued[]; progress?: Progress | null }>(`/api/p/chat?id=${encodeURIComponent(id)}`).then((r) => { if (live) { setEvents(r.events); setRunning(r.running); setQueue(r.queue ?? []); setProgress(r.running ? r.progress ?? null : null); } }).catch((e) => setError(e.message));
     refresh();
     const es = new EventSource(`${BRIDGE}/api/p/stream?id=${encodeURIComponent(id)}&t=${encodeURIComponent(bridge.token)}`);
     es.onmessage = (m) => {
       const ev = JSON.parse(m.data) as Ev;
+      if (ev.kind === 'queue') { setQueue(ev.items ?? []); return; }
+      if (ev.kind === 'progress') { setProgress({ done: ev.done ?? 0, total: ev.total ?? 0, label: ev.label ?? '', started: ev.started ?? Date.now(), typical: ev.typical ?? 180 }); return; }
       if (ev.kind === 'state') {
         setRunning(!!ev.running);
+        if (!ev.running) setProgress(null);
         if (!ev.running) { refresh(); onChanged(); }
         return;
       }
@@ -581,9 +591,10 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
     const s = segs[0];
     const prefix = `projects/${id}/`;
     // One-source layouts (Testimonial, AlumniStory) have no cuts: their source video is the timeline's footage.
-    const one = !s && typeof timeline?.data?.src === 'string' ? (timeline.data.src as string).replace(/\\/g, '/') : '';
+    const part0 = !s && Array.isArray(timeline?.data?.srcParts) ? (timeline!.data!.srcParts as unknown[]).filter(isObj)[0] : undefined; // cut footage: where it starts
+    const one = !s && typeof timeline?.data?.src === 'string' ? (typeof part0?.src === 'string' ? part0.src : timeline.data.src as string).replace(/\\/g, '/') : '';
     const src = s && typeof s.src === 'string' ? s.src.replace(/\\/g, '/') : one;
-    return src.startsWith(prefix) ? { path: src.slice(prefix.length), from: s ? num(s.from) ?? 0 : 0 } : null;
+    return src.startsWith(prefix) ? { path: src.slice(prefix.length), from: s ? num(s.from) ?? 0 : num(part0?.from) ?? 0 } : null;
   }, [timeline, id]);
   const programFresh = !!program && !!timeline?.modified && program.modified >= timeline.modified - 2000;
   const tlView = view?.kind === 'video' && !!view.timeline;
@@ -694,11 +705,16 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
       const cuts = segs.map((x) => { const c = { path: x.rel!, from: x.from, to: x.to, at }; at += x.to - x.from; return c; });
       return { path: '', name: 'the timeline footage', from: 'timeline', build: true, tlStart, cuts };
     }
-    // One continuous source and no cuts (the Testimonial layout): that file is the timeline footage.
+    // One source (the Testimonial layout): that file is the timeline footage. Cut on the timeline
+    // (srcParts): one part = that stretch of it; several = joined by the bridge, like footage cuts.
     const one = typeof data?.src === 'string' ? data.src.replace(/\\/g, '/') : '';
     if (!segs.length && one.startsWith(prefix)) {
+      const parts = data ? srcPartsOf(data) : null;
       const p = one.slice(prefix.length);
-      return { path: p, name: p.split('/').pop() ?? p, from: 'timeline', tlStart: 0 };
+      if (!parts) return { path: p, name: p.split('/').pop() ?? p, from: 'timeline', tlStart: 0 };
+      if (parts.length === 1 && !parts[0].src) return { path: p, name: p.split('/').pop() ?? p, from: 'timeline', range: { start: parts[0].from, end: parts[0].to }, tlStart: 0 };
+      const cuts = parts.map((x) => ({ path: (x.src ?? one).replace(/\\/g, '/').slice(prefix.length), from: x.from, to: x.to, at: x.start }));
+      return { path: '', name: 'the timeline footage', from: 'timeline', build: true, tlStart: 0, cuts };
     }
     if (view && view.kind === 'video') return { path: view.path, name: view.name, from: 'preview' as const };
     const raw = d?.raw.find((f) => f.kind === 'video');
@@ -826,9 +842,16 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
     // "export it", "export the preview"…: export is not the AI's job, so open Export (and start it) here.
     const ex = exportAsk(text);
     if (ex) { setExportAsk({ mode: ex, n: Date.now() }); return; }
-    try { await bridge.call('/api/p/message?id=' + encodeURIComponent(id), { text }); setRunning(true); onChanged(); }
-    catch (e) { setError((e as Error).message); }
+    try {
+      const r = await bridge.call<{ queued?: boolean }>('/api/p/message?id=' + encodeURIComponent(id), { text });
+      if (!r.queued) setRunning(true);
+      onChanged();
+    } catch (e) { setError((e as Error).message); }
   }
+  const unqueue = (qid: string) => {
+    setQueue((q) => q.filter((m) => m.qid !== qid));
+    bridge.call<{ queue: Queued[] }>(`/api/p/unqueue?id=${encodeURIComponent(id)}`, { qid }).then((r) => setQueue(r.queue)).catch((e) => setError((e as Error).message));
+  };
   const [exportReq, setExportAsk] = useState<{ mode: 'final' | 'preview'; n: number } | null>(null);
   const stop = () => bridge.call(`/api/p/stop?id=${encodeURIComponent(id)}`, {}).catch(() => {});
 
@@ -919,24 +942,8 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
           markers={markers} onMarkers={(m) => { setMarkers(m); saving(bridge.call(`/api/p/state?id=${encodeURIComponent(id)}`, { markers: m })).catch(() => {}); }}
           onPick={setPick}
           onEdit={async (ed) => {
-            // One-source layouts (Testimonial, AlumniStory): the footage is one video, so cutting a part out
-            // means re-cutting that source; the AI editor does it, in the Ask AI panel, with exact times.
-            if (isTestimonial && 'key' in ed && ed.key === 'shots' && (ed.op === 'trim' || ed.op === 'delete')) {
-              const shots = Array.isArray(timeline?.data?.shots) ? (timeline!.data!.shots as Obj[]) : [];
-              const s = shots[ed.index];
-              const a0 = num(s?.start), b0 = num(s?.end);
-              if (a0 == null || b0 == null) return;
-              const [a, b] = ed.op === 'trim' ? (ed.edge === 'start' ? [a0, ed.to] : [ed.to, b0]) : [a0, b0];
-              if (!(b - a > 0.04)) return;
-              const f2 = (x: number) => `${Math.floor(x / 60)}:${(x % 60).toFixed(2).padStart(5, '0')}`;
-              setTlNote({ text: `Sent to the AI editor: cut out ${f2(a)}–${f2(b)} (${(b - a).toFixed(2)} s) and close the gap.` });
-              await say(
-                `Cut out the footage from ${f2(a)} to ${f2(b)} on the timeline (${(b - a).toFixed(2)} s, inside shots[${ed.index}] of ${timeline?.file ?? 'the layout'}). ` +
-                `Remove that part from the source video and close the gap, so everything after it (shots, B-roll, whiteboard boards, captions, sounds and elements) moves ${(b - a).toFixed(2)} s earlier and stays in sync with the voice. ` +
-                `Shorten the video by the same amount. Change nothing else, then tell me when it is done.`,
-              );
-              return;
-            }
+            // Every layout is edited here directly (one-source layouts cut their footage through srcParts).
+            await flushEdits();
             setPick(null);
             try {
               const r = await saving(bridge.call<{ message: string }>(`/api/p/timeline-edit?id=${encodeURIComponent(id)}`, { ...ed, magnetic }));
@@ -982,7 +989,7 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
         onApplied={(text) => { setSilenceOpen(false); setTlNote({ text, undo: true }); setSave({ state: 'saved', at: Date.now() }); refresh(); }} onSaving={saving}
         onUse={(text) => { setSilenceOpen(false); say(text); }} onOpenFile={(f) => setView({ kind: 'video', path: f, name: f.split('/').pop() ?? f, play: true })} />)}
 
-      {chatOpen && <Chat events={events} running={running} busyElsewhere={d.busyElsewhere} error={error} onSay={say} bridge={bridge} id={id} draft={draft} onDraftUsed={() => setDraft('')} onClose={() => setChatOpen(false)} onStop={stop}
+      {chatOpen && <Chat events={events} progress={progress} queue={queue} onUnqueue={unqueue} running={running} busyElsewhere={d.busyElsewhere} error={error} onSay={say} bridge={bridge} id={id} draft={draft} onDraftUsed={() => setDraft('')} onClose={() => setChatOpen(false)} onStop={stop}
         clip={askClip} onClipClear={() => setAskClip(null)} />}
     </div>
   );
@@ -1693,7 +1700,9 @@ function EditPanel({ data, pick, onSet, onOp, x }: { data: Obj | null; pick: Pic
     : pick.key === 'sounds' ? { v: isObj(it.afx) ? it.afx : null, scope: 'This sound.' } : null;
   const fx = isObj(it.fx) ? it.fx : {};
   const f = (k: string, dflt: number) => num(fx[k]) ?? dflt;
-  const visual = FX_KEYS.has(pick.key) && pick.track !== 'A1';
+  // One-source layouts (Testimonial, AlumniStory) draw the look (fx) on their shots only.
+  const oneSource = !Array.isArray(data?.segments) && typeof data?.src === 'string';
+  const visual = FX_KEYS.has(pick.key) && pick.track !== 'A1' && (!oneSource || pick.key === 'shots');
   // Music ducking under speech is drawn by the Edit layout only (the one with footage cuts).
   const sound = SOUND[pick.key] && (pick.key !== 'segments' || pick.track === 'A1' || pick.track === 'V1')
     ? SOUND[pick.key].filter((x) => x.field !== 'duckVolume' || Array.isArray(data?.segments)) : null;
@@ -1720,6 +1729,36 @@ function EditPanel({ data, pick, onSet, onOp, x }: { data: Obj | null; pick: Pic
         </section>
       )}
       {visual && x && <FxPanel fx={fx} onSet={onSet} clock={x.clock} start={pick.start} end={pick.end} footage={pick.key === 'segments' || pick.key === 'shots'} noKeys={pick.key === 'shots'} />}
+      {pick.key in OVERLAY_FIELDS && (
+        <section className="space-y-3" aria-label="Logo">
+          <h3 className="text-xs font-semibold uppercase tracking-wider text-st-mute">Logo</h3>
+          {OVERLAY_FIELDS[pick.key].map((x) => (
+            <EditRow key={x.field} label={x.label} value={num(it[x.field]) ?? (x.pct ? 1 : x.min)} min={x.min} max={x.max} step={x.step}
+              shown={x.pct ? pct : (v) => `${Math.round(v)} px`} onChange={(v) => onSet([{ path: [x.field], value: v }])} />
+          ))}
+          <p className="text-[11px] text-st-mute">Shows for the whole video unless you drag its edges on the timeline. Delete removes it.</p>
+        </section>
+      )}
+      {pick.key === 'shots' && isObj(data?.framings) && (() => {
+        // A shot of a one-source layout: which framing of the speaker it shows (and, in AlumniStory, a slow push-in).
+        const names = Object.keys(data!.framings as Obj);
+        const zoomed = num(it.zoomTo) ?? 1;
+        return (
+          <section className="space-y-3" aria-label="Framing">
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-st-mute">Framing</h3>
+            <div className="flex flex-wrap gap-1.5">
+              {names.map((k) => (
+                <button key={k} type="button" onClick={() => k !== it.kind && onSet([{ path: ['kind'], value: k }])} aria-pressed={k === it.kind}
+                  className={`rounded-full border px-2.5 py-1 text-xs font-medium ${k === it.kind ? 'border-18-orange bg-18-orange text-white' : 'border-st-line text-st-ink hover:border-18-orange/50'}`}>
+                  {k === 'both' ? 'Both speakers' : k.length === 1 ? `Speaker ${k.toUpperCase()}` : k[0].toUpperCase() + k.slice(1)}
+                </button>
+              ))}
+            </div>
+            {data?.boards !== undefined && <EditRow label="Slow push-in" value={zoomed} min={1} max={1.5} step={0.01} shown={(v) => (v > 1 ? `${Math.round((v - 1) * 100)}%` : 'Off')} onChange={(v) => onSet([{ path: ['zoomTo'], value: v }])} />}
+            <p className="text-[11px] text-st-mute">Drag its edges on the timeline: in cuts that part of the footage out and closes the gap; out takes time from the shot next to it.</p>
+          </section>
+        );
+      })()}
       {pick.key === 'segments' && pick.index >= 0 && onOp && (() => {
         // Clip speed (0.25x..4x, after OpenReel's speed control): the cut gets shorter or longer on the
         // timeline; with magnetic on, what comes after it moves with it.
@@ -1804,7 +1843,7 @@ function EditPanel({ data, pick, onSet, onOp, x }: { data: Obj | null; pick: Pic
       )}
       {afxOf && x && <AfxPanel afx={afxOf.v} onSet={onSet} busy={x.afx.busy} error={x.afx.error} scope={afxOf.scope} />}
       {pick.key === 'captions' && x && <CaptionsPanel karaoke={isObj(data?.captionKaraoke) ? data!.captionKaraoke as Obj : null} onKaraoke={x.onKaraoke} onSrt={x.onSrt} />}
-      {!visual && !texts.length && !sound && !afxOf && <p className="text-sm text-st-mute">This kind of clip has nothing to adjust here. Ask the AI editor to change it.</p>}
+      {!visual && !texts.length && !sound && !afxOf && pick.key !== 'shots' && !(pick.key in OVERLAY_FIELDS) && <p className="text-sm text-st-mute">This clip has no settings here. Drag it, or its edges, on the timeline to change when it shows.</p>}
     </div>
   );
 }
@@ -2392,7 +2431,7 @@ function ExportButton({ id, bridge, onDone, onPlay, ask, noButton }: { id: strin
         <Modal title="Export" sub={info?.props ? `Rendered from ${info.props}. Files go into out/ and show under Outputs.` : undefined} onClose={() => setOpen(false)}>
           <div className="space-y-3">
             {info && !info.ready && <p className="text-sm text-st-mute">Nothing to export yet: the edit (work/edit.json) is built during the 1st draft. Use <b>Create 1st draft</b> first.</p>}
-            {busyOther && <p className="text-sm rounded-lg bg-amber-50 text-amber-900 px-3 py-2">{busyOther.kind === 'export' ? `An export of "${busyOther.id}" is running.` : busyOther.id === id ? 'The AI editor is working on this video.' : `The AI editor is busy with "${busyOther.id}".`} One job runs at a time; export once it has finished.</p>}
+            {busyOther && <p className="text-sm rounded-lg bg-amber-50 text-amber-900 px-3 py-2">{busyOther.kind === 'export' ? `An export of "${busyOther.id}" is running.` : busyOther.id === id ? 'The AI editor is working on this video.' : `The AI editor is busy with "${busyOther.id}".`} Export once it has finished.</p>}
             <ErrorNote text={error} />
             {askNote && <p className="text-sm rounded-lg bg-st-surface text-st-ink px-3 py-2">{askNote}</p>}
             {EXPORTS.map((x) => {
@@ -2922,8 +2961,9 @@ const TRANSITION_TYPES: { key: string; label: string }[] = [
 ];
 // The waveform and (for music) the beats of a sound file, from the bridge (/api/p/audio-info).
 type AudioInfo = { state: string; rate: number; duration: number; peaks: number[]; bpm?: number; beats?: { t: number; strong: boolean; down: boolean }[] };
-type TrackKey = 'V1' | 'V2' | 'CC' | 'A1' | 'A2';
+type TrackKey = 'V3' | 'V1' | 'V2' | 'CC' | 'A1' | 'A2';
 const TRACKS: { key: TrackKey; name: string; color: string; audio?: boolean }[] = [
+  { key: 'V3', name: 'Picture in picture', color: 'bg-violet-500/85 border-violet-700' }, // PiP videos and overlay images (elements)
   { key: 'V2', name: 'Graphics', color: 'bg-18-orange/85 border-[#D9601F]' },
   { key: 'V1', name: 'Footage', color: 'bg-sky-500/80 border-sky-700' },
   { key: 'CC', name: 'Captions', color: 'bg-yellow-200 border-yellow-500 text-st-ink' },
@@ -2933,7 +2973,7 @@ const TRACKS: { key: TrackKey; name: string; color: string; audio?: boolean }[] 
 // A clip picked for the AI editor (right-click → Ask AI): shown in the chat, sent with the message.
 type AskClip = { kind: string; label: string; context: string };
 // Added elements' names on the timeline (remotion/src/elements.tsx).
-const EL_KIND: Record<string, string> = { text: 'Text', shape: 'Shape', image: 'Image', emoji: 'Emoji', background: 'Background' };
+const EL_KIND: Record<string, string> = { text: 'Text', shape: 'Shape', image: 'Image', emoji: 'Emoji', background: 'Background', video: 'PiP video' };
 const KIND: Record<string, string> = {
   segments: 'Footage', broll: 'B-roll', splitScreens: 'Split screen', whiteboards: 'Whiteboard', slides: 'Slide', scenes: 'Scene', cards: 'Card',
   listCards: 'List', statCards: 'Stat', defCards: 'Definition', badgeCards: 'Badge', titles: 'Title', highlights: 'Highlight', lowerThirds: 'Lower third',
@@ -2941,6 +2981,16 @@ const KIND: Record<string, string> = {
   sfx: 'SFX', splitIntro: 'Opener', pip: 'Speaker PiP', timer: 'Timer',
   shots: 'Shot', panels: 'Whiteboard panel', brolls: 'B-roll', // the Testimonial layout (testimonial.json)
   boards: 'Whiteboard', // the AlumniStory layout (alumni.json)
+  logo: 'Logo', brandBug: 'Logo',
+};
+// The corner logo: shown for the whole video unless trimmed; the Edit tab changes these fields.
+const OVERLAY_FIELDS: Record<string, { field: string; label: string; min: number; max: number; step: number; pct?: boolean }[]> = {
+  logo: [
+    { field: 'right', label: 'From the right edge', min: -200, max: 1000, step: 1 }, { field: 'top', label: 'From the top', min: -200, max: 1800, step: 1 },
+    { field: 'w', label: 'Width', min: 20, max: 1000, step: 1 }, { field: 'h', label: 'Height', min: 20, max: 1000, step: 1 },
+    { field: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, pct: true },
+  ],
+  brandBug: [{ field: 'size', label: 'Size', min: 20, max: 600, step: 1 }, { field: 'opacity', label: 'Opacity', min: 0, max: 1, step: 0.01, pct: true }],
 };
 const V1_KEYS = new Set(['segments', 'splitScreens', 'shots']); // B-roll cutaways sit on V2, over the footage
 
@@ -2948,7 +2998,7 @@ const V1_KEYS = new Set(['segments', 'splitScreens', 'shots']); // B-roll cutawa
 const DRAG_TYPE = 'application/x-studio-media';
 const dragKindType = (k: string) => `application/x-studio-kind-${k}`;
 type DropMedia = { path: string; name: string; kind: 'video' | 'image' | 'audio' };
-const DROP_TRACK: Record<DropMedia['kind'], TrackKey[]> = { video: ['V1', 'V2', 'A2'], image: ['V2'], audio: ['A1', 'A2'] };
+const DROP_TRACK: Record<DropMedia['kind'], TrackKey[]> = { video: ['V1', 'V2', 'V3', 'A1', 'A2'], image: ['V2', 'V3'], audio: ['A1', 'A2'] };
 type Obj = { [k: string]: unknown };
 const isObj = (v: unknown): v is Obj => !!v && typeof v === 'object' && !Array.isArray(v);
 const num = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : null);
@@ -2966,6 +3016,18 @@ function describe(it: Obj): string {
 
 // Turn the render props into clips on four tracks. Everything with start/end (seconds on
 // the output timeline) is placed; source cuts are laid end to end.
+// A one-source layout's footage cuts (srcParts, source seconds) laid end to end on the timeline; null = none.
+function srcPartsOf(data: Obj): { from: number; to: number; start: number; end: number; src?: string }[] | null {
+  if (!Array.isArray(data.srcParts) || !data.srcParts.length) return null;
+  let pos = 0;
+  return data.srcParts.filter(isObj).map((x) => {
+    const from = num(x.from) ?? 0, to = Math.max(from, num(x.to) ?? from);
+    const r = { from, to, start: pos, end: pos + (to - from), src: typeof x.src === 'string' ? x.src : undefined };
+    pos = r.end;
+    return r;
+  });
+}
+
 function buildClips(data: Obj): { clips: Clip[]; duration: number } {
   const fps = num(data.fps) ?? 30;
   let duration = num(data.durationInFrames) ? (data.durationInFrames as number) / fps : 0;
@@ -2984,9 +3046,16 @@ function buildClips(data: Obj): { clips: Clip[]; duration: number } {
     pos += len;
   });
   // One continuous source; with shots (the Testimonial layout's framings) those are the V1 clips.
-  if (!segs.length && typeof data.src === 'string' && !Array.isArray(data.shots)) add('V1', 'Footage', base(data.src), 0, duration, 'src', -1);
-  if (!segs.length && typeof data.src === 'string') add('A1', 'Voice', base(data.src), 0, duration, 'src', -1,
-    { wave: { src: data.src, from: 0, vol: num(data.voiceVolume) ?? 1 }, fade: [num(data.voiceFadeIn) ?? 0, num(data.voiceFadeOut) ?? 0] });
+  // Footage cut on the timeline (srcParts): each part that plays is its own piece of voice (and footage).
+  if (!segs.length && typeof data.src === 'string') {
+    const parts = srcPartsOf(data) ?? [{ from: 0, to: duration, start: 0, end: duration, src: undefined }];
+    parts.forEach((x, i) => {
+      const src = x.src ?? (data.src as string);
+      if (!Array.isArray(data.shots)) add('V1', 'Footage', base(src), x.start, x.end, 'src', -1);
+      add('A1', 'Voice', base(src), x.start, x.end, 'src', -1,
+        { wave: { src, from: x.from, vol: num(data.voiceVolume) ?? 1 }, fade: [i === 0 ? num(data.voiceFadeIn) ?? 0 : 0, i === parts.length - 1 ? num(data.voiceFadeOut) ?? 0 : 0] });
+    });
+  }
 
   for (const [key, v] of Object.entries(data)) {
     if (key === 'segments' || key === 'sfx' || key === 'music' || key === 'sounds') continue;
@@ -2998,10 +3067,25 @@ function buildClips(data: Obj): { clips: Clip[]; duration: number } {
       const kind = key === 'scenes' && typeof it.kind === 'string' ? `Scene (${it.kind})`
         : key === 'elements' && typeof it.kind === 'string' ? EL_KIND[it.kind] ?? 'Element' : KIND[key] ?? key;
       const shot = key === 'shots' ? (it.kind === 'both' ? 'Both speakers' : typeof it.kind === 'string' ? `Speaker ${it.kind.toUpperCase()}` : '') : '';
-      add(key === 'captions' ? 'CC' : V1_KEYS.has(key) ? 'V1' : 'V2', kind, shot || describe(it), start, end, key, Array.isArray(v) ? index : -1);
+      // Picture-in-picture videos sit on their own track, with their sound drawn on the clip.
+      const pip = key === 'elements' && it.kind === 'video';
+      add(key === 'captions' ? 'CC' : V1_KEYS.has(key) ? 'V1' : pip ? 'V3' : 'V2', kind, shot || describe(it), start, end, key, Array.isArray(v) ? index : -1,
+        pip && str(it.src) ? { wave: { src: it.src as string, from: num(it.from) ?? 0, vol: num(it.volume) ?? 1 } } : undefined);
     });
   }
 
+  // Always-on overlays (the corner logo, a countdown): for the whole video unless they have their own start
+  // and end. Also anything else drawn from a file (an object with an image / video src) that has no times.
+  const NOT_SHOWN = new Set(['music', 'voiceAfx', 'grade', 'framings', 'captionKaraoke', 'srcParts']);
+  for (const [key, v] of Object.entries(data)) {
+    if (NOT_SHOWN.has(key)) continue;
+    if (isObj(v)) {
+      if (num(v.start) != null && num(v.end) != null) continue; // placed above
+      const visual = key in OVERLAY_FIELDS || key === 'timer' || (typeof v.src === 'string' && /\.(png|jpe?g|webp|gif|svg|mp4|mov|webm|m4v)$/i.test(v.src));
+      if (!visual) continue;
+      add('V2', KIND[key] ?? key, describe(v), num(v.start) ?? 0, num(v.end) ?? duration, key, key in OVERLAY_FIELDS ? -1 : -2);
+    } else if (key === 'logo' && typeof v === 'string' && v) add('V2', 'Logo', base(v), 0, duration, key, -2); // the Promo layout's logo
+  }
   if (typeof data.audio === 'string') add('A1', 'Voice', base(data.audio), 0, duration, 'audio', -1, { wave: { src: data.audio, from: 0 } });
   const music = isObj(data.music) ? data.music : null;
   // The Edit layout loops its music under the whole video; the others play it once.
@@ -3099,10 +3183,13 @@ type Seg = { rel: string | null; from: number; to: number; start: number; end: n
 
 type TimelineEdit = { op: 'split' | 'delete'; key: string; index: number; at?: number } | { op: 'delete-many'; items: { key: string; index: number }[] }
   | { op: 'trim'; key: string; index: number; edge: 'start' | 'end'; to: number }
+  | { op: 'move'; key: string; index: number; to: number }
   | { op: 'speed'; key: 'segments'; index: number; to: number };
 // Clips whose edges can be dragged: footage cuts and anything else with its own start / end in the edit.
-// Shots (one-source layouts) trim inward only: the part dragged over is cut out by the AI editor.
-const trimmable = (c: Clip) => c.ref.index >= 0 && !['music', 'sfx', 'src', 'audio'].includes(c.ref.key);
+// Shots (one-source layouts): dragging in cuts that footage out and the gap closes (magnetic on).
+const trimmable = (c: Clip) => (c.ref.index >= 0 || (c.ref.index === -1 && c.ref.key in OVERLAY_FIELDS)) && !['music', 'sfx', 'src', 'audio'].includes(c.ref.key);
+// Clips that can be dragged along their row: everything trimmable except the footage itself.
+const movable = (c: Clip) => trimmable(c) && !['segments', 'shots'].includes(c.ref.key);
 
 // A small tooltip under a toolbar button: its name and its shortcut, shown on hover or keyboard focus.
 function Tip({ label, keys, children, wide }: { label: string; keys?: string; children: React.ReactNode; wide?: boolean }) {
@@ -3248,7 +3335,11 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
     if (!Array.isArray(data.segments) && typeof data.src === 'string') {
       const src = data.src.replace(/\\/g, '/');
       const end = (num(data.durationInFrames) ?? 0) / (num(data.fps) ?? 30);
-      return [{ rel: src.startsWith(srcPrefix) ? src.slice(srcPrefix.length) : null, from: 0, to: end, start: 0, end, sp: 1 }];
+      const rel = (x: string) => (x.startsWith(srcPrefix) ? x.slice(srcPrefix.length) : null);
+      // Footage cut on the timeline: the parts of the source that play, end to end (srcParts).
+      const parts = srcPartsOf(data);
+      if (!parts) return [{ rel: rel(src), from: 0, to: end, start: 0, end, sp: 1 }];
+      return parts.map((x) => ({ rel: rel((x.src ?? src).replace(/\\/g, '/')), from: x.from, to: x.to, start: x.start, end: x.end, sp: 1 }));
     }
     let pos = num(data.introPreroll) ?? 0;
     return (Array.isArray(data.segments) ? data.segments.filter(isObj) : []).map((s) => {
@@ -3372,8 +3463,11 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
 
   // ---- drag and drop from Media files ----
   // Where a dropped video lands on V1: the cut points between footage cuts (it is inserted there).
+  const oneSrc = !!data && !Array.isArray(data.segments) && typeof data.src === 'string';
   const segBounds = useMemo(() => {
     if (!data) return [0];
+    // One-source layouts: other footage goes in at a change of shot.
+    if (!Array.isArray(data.segments) && Array.isArray(data.shots)) return [...new Set([0, ...data.shots.filter(isObj).flatMap((s) => [num(s.start) ?? 0, num(s.end) ?? 0])])].sort((a, b) => a - b);
     let pos = num(data.introPreroll) ?? 0;
     const b = [pos];
     for (const s of Array.isArray(data.segments) ? data.segments.filter(isObj) : []) { pos += (num(s.to) ?? 0) - (num(s.from) ?? 0); b.push(pos); }
@@ -3394,12 +3488,14 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
     const name = TRACKS.find((x) => x.key === track)?.name ?? track;
     if (locked[track]) return { track, at, ok: false, label: `${track} is locked` };
     if (!DROP_TRACK[kind].includes(track))
-      return { track, at, ok: false, label: kind === 'image' ? 'Images go on V2' : kind === 'audio' ? 'Audio goes on A1' : `Videos go on V1 or V2, not ${name}` };
+      return { track, at, ok: false, label: kind === 'image' ? 'Images go on Graphics or PiP' : kind === 'audio' ? 'Audio goes on an audio track' : `Videos don't go on ${name}` };
     if (track === 'V1') {
       at = segBounds.reduce((best, b) => (Math.abs(b - at) < Math.abs(best - at) ? b : best), segBounds[0]);
       return { track, at, ok: true, label: `Insert footage at ${fmtTime(at)}` };
     }
-    if (track === 'V2') return { track, at, ok: true, label: `B-roll at ${fmtTime(at)}` };
+    if (track === 'V2') return { track, at, ok: true, label: `${kind === 'image' && !oneSrc ? 'Image' : 'B-roll'} at ${fmtTime(at)}` };
+    if (track === 'V3') return { track, at, ok: true, label: `Picture in picture at ${fmtTime(at)}` };
+    if (kind === 'video') return { track, at, ok: true, label: `Its sound at ${fmtTime(at)}` };
     if (track === 'A2') return { track, at, ok: true, label: `Sound on its own track at ${fmtTime(at)}` };
     return { track, at, ok: true, label: `Sound at ${fmtTime(at)} (long audio = music)` };
   };
@@ -3447,7 +3543,7 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
   };
   const snapRef = useRef(snapTo); // for the memoised clip blocks (the cut tool)
   snapRef.current = snapTo;
-  const canDelete = (c: Clip) => c.ref.index >= 0 || c.ref.key === 'music';
+  const canDelete = (c: Clip) => c.ref.index >= 0 || c.ref.key === 'music' || (c.ref.index === -1 && c.ref.key in OVERLAY_FIELDS);
   const deleteClip = (c: Clip) => { if (!canDelete(c) || locked[c.track]) return; setSel(null); onEdit({ op: 'delete', key: c.ref.key, index: c.ref.index }); };
   // Delete everything selected in one go (one Undo). A footage cut and its sound are the same clip.
   const deleteSelected = (list: Clip[]) => {
@@ -3480,6 +3576,60 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
   const trimmedAt = useRef(0); // the click that ends a drag must not also select / seek
   const onEditRef = useRef(onEdit); // the clip blocks are memoised: always save with the latest settings (magnetic)
   onEditRef.current = onEdit;
+  const magneticRef = useRef(magnetic);
+  magneticRef.current = magnetic;
+  const durRef = useRef(duration);
+  durRef.current = duration;
+  const byTrackRef = useRef<Partial<Record<TrackKey, Clip[][]>>>({}); // the rows each track's clips sit on (set below)
+  // Drag a clip along its row to move it (graphics, B-roll, captions, sounds, PiP). It only starts
+  // after a 4 px move, so a click still selects. Footage stays in step with the voice and does not move.
+  const startMove = (e: React.PointerEvent<HTMLElement>, c: Clip) => {
+    if (e.button !== 0 || e.shiftKey) return;
+    const el = e.currentTarget as HTMLElement;
+    const x0 = e.clientX, len = c.end - c.start;
+    let ghost: HTMLDivElement | null = null, tip: HTMLDivElement | null = null, to = c.start;
+    const move = (ev: PointerEvent) => {
+      const dx = ev.clientX - x0;
+      if (!ghost && Math.abs(dx) < 4) return;
+      if (!ghost) {
+        ghost = document.createElement('div');
+        ghost.className = 'absolute pointer-events-none rounded-[4px] border-2 border-st-ink bg-white/40';
+        ghost.style.top = el.style.top;
+        ghost.style.height = el.style.height;
+        ghost.style.width = el.style.width;
+        el.parentElement?.appendChild(ghost);
+        el.style.opacity = '0.35';
+        tip = document.createElement('div');
+        tip.className = 'fixed z-[80] pointer-events-none rounded bg-st-ink px-1.5 py-0.5 text-[11px] text-white tabular-nums';
+        document.body.appendChild(tip);
+      }
+      const raw = Math.max(0, Math.min(Math.max(0, durRef.current - len), c.start + dx / pps));
+      // Snap whichever edge lands nearer something.
+      const a = snapRef.current(raw, c), b = snapRef.current(raw + len, c) - len;
+      to = Math.max(0, Math.abs(a - raw) <= Math.abs(b - raw) ? a : b);
+      if (Math.abs(a - raw) > 8 / pps && Math.abs(b - raw) > 8 / pps) to = snapFrame(raw);
+      ghost.style.left = `${to * pps}px`;
+      ghost.style.borderColor = to !== snapFrame(raw) ? '#0EA5E9' : '';
+      tip!.textContent = `${fmtTime(to)} – ${fmtTime(to + len)}`;
+      tip!.style.left = `${ev.clientX + 10}px`;
+      tip!.style.top = `${ev.clientY - 28}px`;
+    };
+    const done = (ev: PointerEvent | KeyboardEvent) => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', done);
+      window.removeEventListener('keydown', esc);
+      if (!ghost) return;
+      ghost.remove(); tip?.remove();
+      el.style.opacity = '';
+      trimmedAt.current = Date.now();
+      if ('key' in ev || Math.abs(to - c.start) < 1 / fps / 2) return;
+      onEditRef.current({ op: 'move', key: c.ref.key, index: c.ref.index, to });
+    };
+    const esc = (ev: KeyboardEvent) => { if (ev.key === 'Escape') done(ev); };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', done);
+    window.addEventListener('keydown', esc);
+  };
   const startTrim = (e: React.PointerEvent<HTMLSpanElement>, c: Clip, edge: 'start' | 'end') => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -3495,6 +3645,13 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
     el.style.opacity = '0.35';
     const x0 = e.clientX;
     let to = edge === 'start' ? c.start : c.end;
+    // Making a clip longer stops where the clip next to it on the same row begins (or ends), so the two
+    // just touch: nothing overlaps or jumps to another row unless it is dragged there. Footage is left
+    // out: its cuts sit end to end and a longer one pushes the rest along (or takes time from the next shot).
+    const lane = c.ref.key === 'segments' || c.ref.key === 'shots' ? [] : (byTrackRef.current[c.track] ?? []).find((l) => l.some((x) => x.id === c.id)) ?? [];
+    const lo = Math.max(0, ...lane.filter((x) => x.id !== c.id && x.end <= c.start + 0.01).map((x) => x.end));
+    const hi = Math.min(Infinity, ...lane.filter((x) => x.id !== c.id && x.start >= c.end - 0.01).map((x) => x.start));
+    let stopped = false;
     const tip = document.createElement('div');
     tip.className = 'fixed z-[80] pointer-events-none rounded bg-st-ink px-1.5 py-0.5 text-[11px] text-white tabular-nums';
     document.body.appendChild(tip);
@@ -3503,14 +3660,18 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
       const raw = edge === 'start' ? Math.max(0, Math.min(c.end - 0.1, c.start + d)) : Math.max(c.start + 0.1, c.end + d);
       to = snapTo(raw, c);
       if (edge === 'start' ? to > c.end - 0.1 : to < c.start + 0.1) to = snapFrame(raw);
-      if (c.ref.key === 'shots') to = edge === 'start' ? Math.max(c.start, to) : Math.min(c.end, to); // cut out only
+      stopped = edge === 'start' ? to < lo : to > hi;
+      if (stopped) to = edge === 'start' ? lo : hi;
       ghost.style.borderColor = to !== snapFrame(raw) ? '#0EA5E9' : ''; // sky blue: snapped to something
       const a = edge === 'start' ? to : c.start, b = edge === 'end' ? to : c.end;
       ghost.style.left = `${a * pps}px`;
       ghost.style.width = `${Math.max(2, (b - a) * pps - 1)}px`;
-      tip.textContent = c.ref.key === 'shots'
-        ? `Cut out ${Math.abs(to - (edge === 'start' ? c.start : c.end)).toFixed(2)} s · the AI editor closes the gap`
-        : `${edge === 'start' ? 'Start' : 'End'} ${fmtTime(to)} · ${(b - a).toFixed(1)}s`;
+      // Footage of a one-source layout: dragging in cuts that part out (the gap closes); out, it takes time
+      // from the shot next to it.
+      const inward = edge === 'start' ? to > c.start : to < c.end;
+      tip.textContent = c.ref.key === 'shots' && inward && magneticRef.current
+        ? `Cut out ${Math.abs(to - (edge === 'start' ? c.start : c.end)).toFixed(2)} s · the gap closes`
+        : `${edge === 'start' ? 'Start' : 'End'} ${fmtTime(to)} · ${(b - a).toFixed(1)}s${stopped ? ' · touches the next clip' : ''}`;
       tip.style.left = `${ev.clientX + 10}px`;
       tip.style.top = `${ev.clientY - 28}px`;
     };
@@ -3648,6 +3809,7 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
   const ticks = useMemo(() => Array.from({ length: Math.floor(duration / step) + 1 }, (_, i) => i * step), [duration, step]);
 
   const byTrack = useMemo(() => Object.fromEntries(TRACKS.map((tr) => [tr.key, lanes(clips.filter((c) => c.track === tr.key))])) as Record<TrackKey, Clip[][]>, [clips]);
+  byTrackRef.current = byTrack;
 
   const dropRow = drop ? (drop.ok ? drop.track : `!${drop.track}`) : null; // the row being dropped on, tinted
 
@@ -3663,10 +3825,10 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
       const ls = byTrack[tr.key].length ? byTrack[tr.key] : [[]];
       const these = ls.map((lane, i) => ({
         id: `${tr.key}-${i}`, tr, lane,
-        label: tr.key === 'V2' ? `V${2 + i}` : tr.key === 'V1' ? (i ? `V1.${i + 1}` : 'V1') : tr.key === 'CC' ? (i ? `CC${i + 1}` : 'CC') : `A${a++}`,
-        name: tr.key === 'CC' ? 'Captions' : tr.key === 'V1' ? 'Footage' : named(lane, tr.key === 'A2' ? 'Sounds' : tr.name),
+        label: tr.key === 'V3' ? (i ? `PiP ${i + 1}` : 'PiP') : tr.key === 'V2' ? `V${2 + i}` : tr.key === 'V1' ? (i ? `V1.${i + 1}` : 'V1') : tr.key === 'CC' ? (i ? `CC${i + 1}` : 'CC') : `A${a++}`,
+        name: tr.key === 'CC' ? 'Captions' : tr.key === 'V1' ? 'Footage' : tr.key === 'V3' ? 'Picture in picture' : named(lane, tr.key === 'A2' ? 'Sounds' : tr.name),
       }));
-      out.push(...(tr.key === 'V2' ? these.reverse() : these));
+      out.push(...(tr.key === 'V2' || tr.key === 'V3' ? these.reverse() : these));
     }
     return out;
   }, [byTrack]);
@@ -3686,6 +3848,7 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
               setSel(c); seek(c.start);
             }}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); setSel(c); setCtxMenu({ x: e.clientX, y: e.clientY, c }); }}
+            onPointerDown={tool === 'select' && !locked[tr.key] && movable(c) ? (e) => startMove(e, c) : undefined}
             data-clip={c.id}
             className={`absolute rounded-[4px] border text-[10px] leading-[16px] px-1 truncate text-left text-white ${tr.color} ${selIds.includes(c.id) ? 'ring-2 ring-st-ink ring-offset-1' : ''} ${locked[tr.key] ? 'cursor-not-allowed' : tool === 'cut' ? 'cursor-crosshair' : 'hover:brightness-110'}`}
             style={{ left: c.start * pps, width: Math.max(2, (c.end - c.start) * pps - 1), top: 4 + li * lh(tr.key), height: lh(tr.key) - 3 }}>
@@ -4040,8 +4203,46 @@ function Account({ bridge, quiet }: { bridge: Bridge; quiet?: boolean }) {
 }
 
 // ---------- chat with the editor (slides in from the right) ----------
-function Chat({ events, running, busyElsewhere, error, onSay, bridge, id, draft, onDraftUsed, onClose, onStop, clip, onClipClear }: {
-  events: Ev[]; running: boolean; busyElsewhere: string | null; error: string; onSay: (t: string) => void; bridge: Bridge; id: string;
+// The AI editor's progress for the current turn. The steps it reports drive the bar; before the first
+// report (or if it never sends one) the bar moves on the time this video's changes usually take, and
+// slows near the end instead of stopping, so it is never shown as finished before it is.
+function TurnProgress({ p }: { p: Progress | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const started = p?.started ?? now;
+  const secs = Math.max(0, Math.round((now - started) / 1000));
+  const typical = Math.max(20, p?.typical ?? 180);
+  const estimate = 92 * (1 - Math.exp(-secs / (typical * 0.6))); // ~60% at the usual time, never past 92%
+  let pct: number, label: string;
+  if (p && p.total > 0) {
+    // Reported steps, plus a little movement inside the step that is running.
+    const step = 100 / p.total;
+    const inStep = p.done < p.total ? step * 0.85 * (1 - Math.exp(-secs / Math.max(15, typical / p.total) / 2)) * 0.5 : 0;
+    pct = Math.min(p.done >= p.total ? 100 : 97, p.done * step + inStep);
+    label = p.done >= p.total ? 'Finishing up' : `Step ${Math.min(p.done + 1, p.total)} of ${p.total}${p.label ? `: ${p.label}` : ''}`;
+  } else {
+    pct = estimate;
+    label = 'Working… (estimated from your earlier changes)';
+  }
+  pct = Math.max(3, Math.round(pct));
+  const clock = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
+  return (
+    <div className="rounded-lg border border-st-line bg-st-surface/60 px-3 py-2.5" role="status" aria-live="polite">
+      <div className="flex items-center gap-2 text-xs">
+        <Spinner />
+        <span className="flex-1 min-w-0 truncate text-st-ink">{label}</span>
+        <span className="tabular-nums font-semibold text-18-orange">{pct}%</span>
+      </div>
+      <div className="mt-2 h-1.5 rounded-full bg-st-line overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="AI editor progress">
+        <div className="h-full rounded-full bg-18-orange transition-[width] duration-700 ease-out" style={{ width: `${pct}%` }} />
+      </div>
+      <p className="mt-1 text-[11px] text-st-mute tabular-nums">{clock} so far</p>
+    </div>
+  );
+}
+
+function Chat({ events, progress, queue, onUnqueue, running, busyElsewhere, error, onSay, bridge, id, draft, onDraftUsed, onClose, onStop, clip, onClipClear }: {
+  events: Ev[]; progress: Progress | null; queue: Queued[]; onUnqueue: (qid: string) => void; running: boolean; busyElsewhere: string | null; error: string; onSay: (t: string) => void; bridge: Bridge; id: string;
   draft: string; onDraftUsed: () => void; onClose: () => void; onStop: () => void;
   clip?: AskClip | null; onClipClear?: () => void; // a clip picked on the timeline (right-click → Ask AI): the message is about it
 }) {
@@ -4084,7 +4285,12 @@ function Chat({ events, running, busyElsewhere, error, onSay, bridge, id, draft,
       mr.start();
       setVoice({ state: 'recording', secs: 0 });
     } catch (e) {
-      setVoice({ state: 'idle', error: (e as Error).name === 'NotAllowedError' ? 'The microphone is blocked: allow it for this page and try again.' : `Could not start the microphone: ${(e as Error).message}` });
+      // The Claude app's browser pane never gives pages the microphone, whatever is allowed: say where it works.
+      const inClaude = /\bClaude\//.test(navigator.userAgent);
+      setVoice({ state: 'idle', error: (e as Error).name === 'NotAllowedError'
+        ? inClaude ? `This window can't use the microphone. Open ${location.origin}/studio in Chrome or Edge to talk to the AI editor.` : 'The microphone is blocked: allow it for this page (the icon in the address bar) and try again.'
+        : (e as Error).name === 'NotFoundError' ? 'No microphone was found. Plug one in and try again.'
+        : `Could not start the microphone: ${(e as Error).message}` });
     }
   };
   const stopVoice = () => {
@@ -4118,7 +4324,7 @@ function Chat({ events, running, busyElsewhere, error, onSay, bridge, id, draft,
     } catch (e) { setVoice({ state: 'idle', error: (e as Error).message }); }
   };
   const list = useRef<HTMLDivElement>(null);
-  useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [events.length, running]);
+  useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight; }, [events.length, running, queue.length]);
   useEffect(() => { if (draft) { setText(draft); onDraftUsed(); setTimeout(() => box.current?.focus(), 0); } }, [draft, onDraftUsed]);
   useEffect(() => {
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
@@ -4141,7 +4347,7 @@ function Chat({ events, running, busyElsewhere, error, onSay, bridge, id, draft,
   const saving = files.some((f) => f.state === 'saving');
   const submit = () => {
     const t = text.trim();
-    if ((!t && !ready.length) || running || saving) return;
+    if ((!t && !ready.length) || saving) return;
     const note = ready.length ? `\n\nAttached files (in this project): ${ready.map((f) => f.path).join(', ')}` : '';
     // The picked clip goes first, exactly (layer, times, where it is in the props file), so the editor
     // changes that clip and nothing else.
@@ -4186,18 +4392,28 @@ function Chat({ events, running, busyElsewhere, error, onSay, bridge, id, draft,
           if (e.kind === 'done') return <p key={i} className="text-[11px] text-st-mute/80">{e.ok ? 'Done' : 'Finished with an error'}{e.seconds ? ` in ${e.seconds >= 60 ? `${Math.round(e.seconds / 60)} min` : `${e.seconds} s`}` : ''}</p>;
           return null;
         })}
-        {running && <p className="text-st-mute flex items-center gap-2"><Spinner /> Working…</p>}
+        {running && <TurnProgress p={progress} />}
+        {queue.map((m, k) => (
+          <div key={m.qid} className="ml-8 rounded-xl border border-dashed border-18-orange/40 bg-18-orange/5 px-3.5 py-2.5">
+            <p className="whitespace-pre-wrap text-st-ink/80">{m.text}</p>
+            <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-st-mute">
+              <Clock size={11} aria-hidden />
+              <span className="flex-1">{k === 0 ? 'Next: sent as soon as the editor is free' : `Waiting (${k + 1} in line)`}</span>
+              <button onClick={() => onUnqueue(m.qid)} className="hover:text-red-700 underline-offset-2 hover:underline" aria-label="Remove this waiting message">Remove</button>
+            </p>
+          </div>
+        ))}
       </div>
 
       <footer className="border-t border-st-line p-3 space-y-2 shrink-0">
-        {busyElsewhere && !running && <p className="text-xs text-amber-700">The editor is busy with “{busyElsewhere}”. One edit runs at a time.</p>}
+        {running && <p className="text-[11px] text-st-mute">You can keep sending: each message waits its turn and is sent when the editor is free.</p>}
         <ErrorNote text={error} />
         {/* Skills are shared by every video: these start a message that changes the skill itself. */}
         <div className="flex flex-wrap items-center gap-1.5 text-xs">
           <span className="text-st-mute">Skills:</span>
-          <button onClick={() => prefill('Update the long-form-whiteboard-animation skill itself (not only this project), so every future video follows this: ')} disabled={running}
+          <button onClick={() => prefill('Update the long-form-whiteboard-animation skill itself (not only this project), so every future video follows this: ')}
             className="rounded-full border border-st-line px-2.5 py-1 hover:border-18-orange/50 hover:text-18-orange disabled:opacity-40" title="Add a learning or a change to the editing skill, for all future videos">Update the skill</button>
-          <button onClick={() => prefill('Create a new skill called "" that does this, and use it when: ')} disabled={running}
+          <button onClick={() => prefill('Create a new skill called "" that does this, and use it when: ')}
             className="rounded-full border border-st-line px-2.5 py-1 hover:border-18-orange/50 hover:text-18-orange disabled:opacity-40" title="Make a new skill from your description or an attached file (SKILL.md, notes, a .zip)">New skill</button>
         </div>
         {files.length > 0 && (
@@ -4236,17 +4452,19 @@ function Chat({ events, running, busyElsewhere, error, onSay, bridge, id, draft,
               className={`p-2 rounded-lg disabled:opacity-40 ${voice.state === 'recording' ? 'bg-red-600 text-white' : 'text-st-mute hover:text-st-ink hover:bg-st-surface'}`}>
               {voice.state === 'writing' ? <Spinner /> : <Mic size={17} aria-hidden />}
             </button>
-            <label className={`p-2 rounded-lg text-st-mute hover:text-st-ink hover:bg-st-surface shrink-0 cursor-pointer ${running ? 'opacity-40 pointer-events-none' : ''}`} title="Attach files: notes, a SKILL.md, a .docx or .zip, images…">
+            <label className={`p-2 rounded-lg text-st-mute hover:text-st-ink hover:bg-st-surface shrink-0 cursor-pointer`} title="Attach files: notes, a SKILL.md, a .docx or .zip, images…">
               <Paperclip size={17} aria-hidden /><span className="sr-only">Attach files</span>
-              <input type="file" multiple className="sr-only" disabled={running} onChange={(e) => { void attach(e.target.files); e.target.value = ''; }} />
+              <input type="file" multiple className="sr-only" onChange={(e) => { void attach(e.target.files); e.target.value = ''; }} />
             </label>
           </div>
-          <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder={running ? 'The editor is working…' : clip ? `What should change in this ${clip.kind.toLowerCase()}? (e.g. “make it shorter”, “change the text to …”)` : 'Answer, approve, or ask for changes (e.g. “at 0:24 move the card to the left”)'}
+          <textarea ref={box} value={text} onChange={(e) => setText(e.target.value)} rows={3} placeholder={running ? 'The editor is working: write the next change, it is sent when the editor is free' : clip ? `What should change in this ${clip.kind.toLowerCase()}? (e.g. “make it shorter”, “change the text to …”)` : 'Answer, approve, or ask for changes (e.g. “at 0:24 move the card to the left”)'}
             onKeyDown={(e) => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); submit(); } }}
             className={`${field} resize-none max-h-40`} aria-label="Message to the editor" />
-          {running
-            ? <button onClick={onStop} className={`${btnGhost} shrink-0`} aria-label="Stop"><Square size={15} aria-hidden /> Stop</button>
-            : <button onClick={submit} disabled={(!text.trim() && !ready.length) || saving} className={`${btn} shrink-0`} aria-label="Send"><Send size={15} aria-hidden /></button>}
+          <div className="flex flex-col gap-1.5 shrink-0">
+            {running && <button onClick={onStop} className={`${btnGhost} shrink-0`} aria-label="Stop" title="Stop the current change (waiting messages stay)"><Square size={15} aria-hidden /> Stop</button>}
+            <button onClick={submit} disabled={(!text.trim() && !ready.length) || saving} className={`${btn} shrink-0`}
+              aria-label={running ? 'Send when the editor is free' : 'Send'} title={running ? 'Waits its turn, then is sent' : 'Send'}><Send size={15} aria-hidden /></button>
+          </div>
         </div>
       </footer>
     </aside>

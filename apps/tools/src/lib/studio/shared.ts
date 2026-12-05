@@ -27,23 +27,33 @@ export const LENGTHS = [30, 45, 60, 90];
 // What a script is written for. Every format is stored the same way (hook, body,
 // conclusion, cta): for a Reddit post the hook is the title, for a WhatsApp message
 // it is the opening line.
-export const PLATFORM_OPTIONS = ['YouTube long format', 'Shorts / Reels', 'Reddit post', 'WhatsApp group'];
+export const PLATFORM_OPTIONS = ['YouTube long format', 'Shorts / Reels', 'Reddit post', 'WhatsApp group', 'Promo video'];
+// A promotional video: written straight from the team's own details (no topic research, no sources),
+// always opening with a story. It is picked on its own, not together with the other platforms.
+export const PROMO = 'Promo video';
+export const PROMO_STYLES = [
+  { key: 'story', label: 'Storytelling way', hint: 'Mostly a story; the promotion comes in gently at the end' },
+  { key: 'promo', label: 'Promotional way', hint: 'A short story opening, then a clear, direct pitch' },
+] as const;
+export type PromoStyle = (typeof PROMO_STYLES)[number]['key'];
 export const PLATFORM_HINTS: Record<string, string> = {
   'YouTube long format': 'A 3 to 10 minute video script',
   'Shorts / Reels': 'A vertical video under 90 seconds',
   'Reddit post': 'A new post, or a reply to a comment',
   'WhatsApp group': 'A short message for a group',
+  'Promo video': 'A story-led promotional video script',
 };
 // "Reddit post" on the card turns into one of these two, depending on the answer to "new post or reply?".
 export const REDDIT_REPLY = 'Reddit reply';
 export const ALL_FORMATS = [...PLATFORM_OPTIONS, REDDIT_REPLY];
-export type Kind = 'long' | 'short' | 'reddit' | 'redditReply' | 'whatsapp';
+export type Kind = 'long' | 'short' | 'reddit' | 'redditReply' | 'whatsapp' | 'promo';
 export const kindOf = (platform?: string): Kind =>
-  platform === 'YouTube long format' ? 'long' : platform === 'Reddit post' ? 'reddit' : platform === REDDIT_REPLY ? 'redditReply' : platform === 'WhatsApp group' ? 'whatsapp' : 'short';
+  platform === 'YouTube long format' ? 'long' : platform === 'Reddit post' ? 'reddit' : platform === REDDIT_REPLY ? 'redditReply' : platform === 'WhatsApp group' ? 'whatsapp' : platform === PROMO ? 'promo' : 'short';
 export const SHORT_LENGTHS = [30, 45, 60, 90];
 export const LONG_LENGTHS = [180, 300, 480, 600]; // seconds
+export const PROMO_LENGTHS = [15, 30, 45, 60, 90, 120]; // seconds
 // Reddit posts and WhatsApp messages have no length setting (stored as 0).
-export const lengthsFor = (k: Kind): number[] => (k === 'long' ? LONG_LENGTHS : k === 'short' ? SHORT_LENGTHS : []);
+export const lengthsFor = (k: Kind): number[] => (k === 'long' ? LONG_LENGTHS : k === 'short' ? SHORT_LENGTHS : k === 'promo' ? PROMO_LENGTHS : []);
 export const lengthLabel = (s: number) => (s <= 0 ? '' : s >= 180 ? `${Math.round(s / 60)} min` : `${s}s`);
 
 // What counts as "gone viral" when studying a competitor: only Shorts, only
