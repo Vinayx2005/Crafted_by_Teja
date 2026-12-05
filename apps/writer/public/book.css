@@ -57,6 +57,12 @@
 .bp-inner.ms { width: 794px; height: 1123px; background: #fff; color: #000; }
 .bp-inner.ms .bp-body { left: 96px; right: 96px; top: 96px; bottom: 96px; }
 .bp-inner.ms .bp-body img { max-height: 900px; }
+/* Chrome sets text a touch wider when printing than on screen, so a justified
+   line that just fits on screen can wrap once more in the PDF and fall off the
+   page. The paginator measures A4 pages a little narrower, so every printed
+   page has room to spare. The page is also measured 32px shorter: exports from
+   zoomed or scaled windows were seen overshooting by up to ~30px. */
+.bp-inner.ms.measure .bp-body { right: 106px; bottom: 128px; }
 .bp-inner.ms .bp-zone { left: 96px; right: 96px; }
 .bp-inner.ms .bp-zone.top { top: 48px; }
 .bp-inner.ms .bp-zone.bottom { bottom: 48px; }

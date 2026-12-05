@@ -125,7 +125,7 @@ export async function paginate(title, tagline, chapters, s, opts = {}) {
   const pages = ms ? [] : [{ kind: 'title', html: `<div class="bp-cover"><h1>${esc(title)}</h1>${tagline ? `<div class="bp-tag">${tagline}</div>` : ''}</div>${s.author ? `<div class="bp-author">${esc(s.author)}</div>` : ''}` }];
   const starts = {};
   const newBody = () => {
-    host.innerHTML = `<div class="bp-inner${ms ? ' ms' : ''}"><div class="bp-body"></div></div>`;
+    host.innerHTML = `<div class="bp-inner${ms ? ' ms measure' : ''}"><div class="bp-body"></div></div>`;
     return host.querySelector('.bp-body');
   };
   for (const ch of chapters) {
