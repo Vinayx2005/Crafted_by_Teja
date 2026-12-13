@@ -64,16 +64,21 @@ type Detail = {
   captionReview?: { text: string; modified: number } | null; // work/caption_review.md, the per-cue before/after table
   running: boolean; busyElsewhere: string | null;
 };
-type Ev = { at: number; kind: 'user' | 'assistant' | 'tool' | 'done' | 'error' | 'note' | 'state' | 'queue' | 'progress'; text?: string; name?: string; ok?: boolean; cost?: number | null; seconds?: number; running?: boolean; items?: Queued[] } & Partial<Progress>;
+// What a job is using right now (live, every 3 s) and, after it, for how long (the bridge's usage.mjs).
+type UsageLive = { cpu: { on: boolean; pct: number }; ram: { on: boolean; mb: number }; gpu: { on: boolean; pct: number; available: boolean }; lambda: { on: boolean } };
+type UsageSum = { label?: string; seconds: number; cpu: { secs: number; coreSecs: number; peak: number }; ram: { secs: number; peakMb: number }; gpu: { secs: number; peak: number; available: boolean }; lambda: { secs: number; cost?: number; renders?: number } };
+type Ev = { at: number; kind: 'user' | 'assistant' | 'tool' | 'done' | 'error' | 'note' | 'state' | 'queue' | 'progress' | 'usage' | 'usage-live'; text?: string; name?: string; ok?: boolean; cost?: number | null; seconds?: number; running?: boolean; items?: Queued[] } & Partial<Progress>;
 // How far the AI editor's current turn is: the steps it reports (done of total, the step now running),
 // and how long this video's changes usually take (seconds), for an estimate before the first report.
-type Progress = { done: number; total: number; label: string; started: number; typical: number };
+// render: a video render the AI started, read by the bridge from its log (frames done, Remotion's time left).
+type RenderProgress = { phase: 'bundling' | 'rendering' | 'encoding' | 'cloud'; stage?: string; done: number; total: number; eta: number | null; at: number };
+type Progress = { done: number; total: number; label: string; started: number; typical: number; render?: RenderProgress | null };
 // A message sent while the editor was busy: it waits in the bridge and is sent when this video is free.
 type Queued = { qid: string; text: string; at: number };
 type Conn = 'checking' | 'offline' | 'token' | 'ok';
 
 // ---------- bridge client ----------
-function useBridge() {
+export function useBridge() {
   const [token, setTokenState] = useState('');
   const [conn, setConn] = useState<Conn>('checking');
   const [error, setError] = useState('');
@@ -145,7 +150,7 @@ function NoConnect({ error, onRetry }: { error: string; onRetry: () => void }) {
   );
 }
 
-function Offline({ onRetry }: { onRetry: () => void }) {
+export function Offline({ onRetry }: { onRetry: () => void }) {
   return (
     <section className={`${card} p-6 max-w-2xl`}>
       <div className="flex items-center gap-2"><Plug size={18} className="text-18-orange" aria-hidden /><h2 className="font-semibold">Start the editor on your PC</h2></div>
@@ -421,6 +426,7 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
   const [events, setEvents] = useState<Ev[]>([]);
   const [queue, setQueue] = useState<Queued[]>([]);
   const [progress, setProgress] = useState<Progress | null>(null);
+  const [usage, setUsage] = useState<(UsageLive & { at: number }) | null>(null);
   const [running, setRunning] = useState(false);
   const [error, setError] = useState('');
   const [tlNote, setTlNote] = useState<{ text: string; error?: boolean; undo?: boolean } | null>(null);
@@ -540,10 +546,11 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
     es.onmessage = (m) => {
       const ev = JSON.parse(m.data) as Ev;
       if (ev.kind === 'queue') { setQueue(ev.items ?? []); return; }
+      if (ev.kind === 'usage-live') { setUsage({ ...(ev as unknown as UsageLive), at: Date.now() }); return; }
       if (ev.kind === 'progress') { setProgress({ done: ev.done ?? 0, total: ev.total ?? 0, label: ev.label ?? '', started: ev.started ?? Date.now(), typical: ev.typical ?? 180 }); return; }
       if (ev.kind === 'state') {
         setRunning(!!ev.running);
-        if (!ev.running) setProgress(null);
+        if (!ev.running) { setProgress(null); setUsage(null); }
         if (!ev.running) { refresh(); onChanged(); }
         return;
       }
@@ -907,7 +914,7 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
       <ErrorNote text={error} />
 
       {/* Editor grid, as sketched: media | player | meter, then AI features, then the timeline. */}
-      <div ref={gridRef} className="grid gap-3 grid-cols-1 lg:grid-cols-[minmax(240px,1fr)_auto_64px] lg:grid-rows-[minmax(300px,1fr)_auto_auto] lg:h-[calc(100vh-5.5rem)] lg:min-h-[640px]">
+      <div ref={gridRef} className="grid gap-3 grid-cols-1 lg:grid-cols-[minmax(240px,1fr)_auto_64px] lg:grid-rows-[minmax(300px,1fr)_auto_auto] lg:h-[calc(100vh-9rem)] lg:min-h-[640px]">
         <MediaPanel boxRef={mediaRef} d={d} bridge={bridge} view={view} onOpen={setView} onChanged={refresh}
           pickKey={pick ? `${pick.key}:${pick.index}` : ''}
           editPanel={<EditPanel data={timeline?.data ?? null} pick={pick} onSet={(sets) => pick && patch(pick, sets)} x={editExtras}
@@ -989,7 +996,7 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
         onApplied={(text) => { setSilenceOpen(false); setTlNote({ text, undo: true }); setSave({ state: 'saved', at: Date.now() }); refresh(); }} onSaving={saving}
         onUse={(text) => { setSilenceOpen(false); say(text); }} onOpenFile={(f) => setView({ kind: 'video', path: f, name: f.split('/').pop() ?? f, play: true })} />)}
 
-      {chatOpen && <Chat events={events} progress={progress} queue={queue} onUnqueue={unqueue} running={running} busyElsewhere={d.busyElsewhere} error={error} onSay={say} bridge={bridge} id={id} draft={draft} onDraftUsed={() => setDraft('')} onClose={() => setChatOpen(false)} onStop={stop}
+      {chatOpen && <Chat events={events} progress={progress} usage={usage} queue={queue} onUnqueue={unqueue} running={running} busyElsewhere={d.busyElsewhere} error={error} onSay={say} bridge={bridge} id={id} draft={draft} onDraftUsed={() => setDraft('')} onClose={() => setChatOpen(false)} onStop={stop}
         clip={askClip} onClipClear={() => setAskClip(null)} />}
     </div>
   );
@@ -3057,8 +3064,38 @@ function buildClips(data: Obj): { clips: Clip[]; duration: number } {
     });
   }
 
+  // Paper animations (the Chintu / LieBalloon kind): the picture is drawn in code, so there is no footage.
+  // `lines` is the dialogue: each line starts at its `at`, or `pre` seconds (default 0.15) after the previous
+  // line ends, and lasts `dur` (the same rule as the composition's timeLines). `audio` is the list of voice,
+  // music and sound cues, each at `at` for `dur` seconds (or to the end).
+  const paper = Array.isArray(data.lines) && data.lines.some((l) => isObj(l) && num(l.dur) != null);
+  if (paper) {
+    let t = 0;
+    const spans: [number, number][] = [];
+    (data.lines as unknown[]).forEach((l, i) => {
+      if (!isObj(l) || num(l.dur) == null) return;
+      const a = num(l.at) ?? t + (num(l.pre) ?? 0.15);
+      t = a + (l.dur as number);
+      spans.push([a, t]);
+      add('CC', `Line (${typeof l.who === 'string' ? l.who : 'voice'})`, typeof l.text === 'string' ? l.text : '', a, t, 'lines', i);
+    });
+    // A voice cue with no `dur` lasts as long as the line that starts with it.
+    const lineEnd = (at: number) => spans.find(([a]) => Math.abs(a - at) < 0.06)?.[1];
+    duration = Math.max(duration, t + (num(data.tail) ?? 0.8));
+    add('V1', 'Animation', typeof data.title === 'string' && data.title ? data.title : 'Paper animation', 0, duration, 'lines', -1);
+    if (Array.isArray(data.audio)) data.audio.forEach((x, i) => {
+      if (!isObj(x) || num(x.at) == null || !str(x.src)) return;
+      const at = x.at as number;
+      const isVoice = /\/vo\/|\/voice/i.test(x.src as string);
+      const end = num(x.dur) != null ? at + (x.dur as number) : (isVoice ? lineEnd(at) : undefined) ?? Math.max(at + 0.6, duration);
+      add(isVoice ? 'A1' : 'A2', isVoice ? 'Voice' : 'Sound', base(x.src), at, end, 'audio', i,
+        { wave: { src: x.src as string, from: 0, vol: num(x.volume) ?? 1 } });
+    });
+  }
+
   for (const [key, v] of Object.entries(data)) {
     if (key === 'segments' || key === 'sfx' || key === 'music' || key === 'sounds') continue;
+    if (paper && (key === 'lines' || key === 'audio')) continue;
     const list = Array.isArray(v) ? v : isObj(v) ? [v] : [];
     list.forEach((it, index) => {
       if (!isObj(it)) return;
@@ -4213,19 +4250,38 @@ function TurnProgress({ p }: { p: Progress | null }) {
   const secs = Math.max(0, Math.round((now - started) / 1000));
   const typical = Math.max(20, p?.typical ?? 180);
   const estimate = 92 * (1 - Math.exp(-secs / (typical * 0.6))); // ~60% at the usual time, never past 92%
+  const r = p?.render && p.render.total > 0 ? p.render : null;
   let pct: number, label: string;
-  if (p && p.total > 0) {
-    // Reported steps, plus a little movement inside the step that is running.
+  let eta: number | null = null; // seconds left; null = unknown
+  if (r) {
+    // A render is running: its own log is the truth (frames done, Remotion's time left, counted down live).
+    pct = (100 * r.done) / r.total;
+    label = r.phase === 'cloud' ? `${r.stage || 'Rendering in the cloud'} (AWS Lambda)`
+      : r.phase === 'bundling' ? 'Preparing the render'
+      : r.phase === 'encoding' ? `Saving the video: ${r.done} of ${r.total} frames`
+      : `Rendering the video: ${r.done} of ${r.total} frames`;
+    if (r.eta != null) eta = Math.max(0, r.eta - Math.round((now - r.at) / 1000));
+  } else if (p && p.total > 0) {
+    // Reported steps, plus a little movement inside the step that is running. Never 100% while it still
+    // runs: the AI can report its last step before the work behind it (a check, a save) has finished.
     const step = 100 / p.total;
     const inStep = p.done < p.total ? step * 0.85 * (1 - Math.exp(-secs / Math.max(15, typical / p.total) / 2)) * 0.5 : 0;
-    pct = Math.min(p.done >= p.total ? 100 : 97, p.done * step + inStep);
+    pct = Math.min(97, p.done * step + inStep);
     label = p.done >= p.total ? 'Finishing up' : `Step ${Math.min(p.done + 1, p.total)} of ${p.total}${p.label ? `: ${p.label}` : ''}`;
+    // Time left from the pace so far (seconds per finished step), once a step is done.
+    if (p.done > 0 && p.done < p.total) eta = Math.round((secs / p.done) * (p.total - p.done));
   } else {
     pct = estimate;
     label = 'Working… (estimated from your earlier changes)';
+    eta = Math.max(0, typical - secs);
   }
-  pct = Math.max(3, Math.round(pct));
-  const clock = secs >= 60 ? `${Math.floor(secs / 60)} min ${secs % 60} s` : `${secs} s`;
+  pct = Math.max(3, Math.min(100, Math.round(pct)));
+  const fmt = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
+  const clock = fmt(secs);
+  // All steps reported but still running, with no render to read: say nothing it can't know.
+  const left = eta == null ? (p && p.total > 0 && p.done >= p.total ? 'still working' : '')
+    : eta <= 5 ? 'almost done'
+    : r ? `${fmt(eta)} left` : `about ${fmt(eta)} left`;
   return (
     <div className="rounded-lg border border-st-line bg-st-surface/60 px-3 py-2.5" role="status" aria-live="polite">
       <div className="flex items-center gap-2 text-xs">
@@ -4236,13 +4292,70 @@ function TurnProgress({ p }: { p: Progress | null }) {
       <div className="mt-2 h-1.5 rounded-full bg-st-line overflow-hidden" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={pct} aria-label="AI editor progress">
         <div className="h-full rounded-full bg-18-orange transition-[width] duration-700 ease-out" style={{ width: `${pct}%` }} />
       </div>
-      <p className="mt-1 text-[11px] text-st-mute tabular-nums">{clock} so far</p>
+      <div className="mt-1 flex items-center justify-between gap-2 text-[11px] text-st-mute tabular-nums">
+        <span>{clock} so far</span>
+        {left && <span title={r ? 'Time left, from the render itself' : 'Estimated from the pace so far'}>{left}</span>}
+      </div>
     </div>
   );
 }
 
-function Chat({ events, progress, queue, onUnqueue, running, busyElsewhere, error, onSay, bridge, id, draft, onDraftUsed, onClose, onStop, clip, onClipClear }: {
-  events: Ev[]; progress: Progress | null; queue: Queued[]; onUnqueue: (qid: string) => void; running: boolean; busyElsewhere: string | null; error: string; onSay: (t: string) => void; bridge: Bridge; id: string;
+// Four chips under the AI editor's header that light up while the job uses this PC's CPU, RAM or GPU, or
+// renders on AWS Lambda. Live readings come every 3 s; with none for 8 s (job ended) they go dark.
+function UsageChips({ u }: { u: (UsageLive & { at: number }) | null }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => { if (!u) return; const t = setInterval(() => setNow(Date.now()), 2000); return () => clearInterval(t); }, [u]);
+  const live = u && now - u.at < 8000 ? u : null;
+  const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+  const chips = [
+    { key: 'CPU', on: !!live?.cpu.on, value: live ? `${live.cpu.pct}%` : '', tip: "This PC's processor: lights up while the editor's tools work it.", tone: 'sky' },
+    { key: 'RAM', on: !!live?.ram.on, value: live ? gb(live.ram.mb) : '', tip: 'Memory used by the editor and its tools (lights up when its tools use more than 200 MB).', tone: 'violet' },
+    { key: 'GPU', on: !!live?.gpu.on, value: live ? (live.gpu.available ? `${live.gpu.pct}%` : 'n/a') : '', tip: 'The graphics card (speech to text, some video work).', tone: 'emerald' },
+    { key: 'Lambda', on: !!live?.lambda.on, value: live?.lambda.on ? 'rendering' : '', tip: 'Rendering on AWS Lambda in the cloud.', tone: 'orange' },
+  ];
+  const glow: Record<string, string> = {
+    sky: 'border-sky-400 bg-sky-50 text-sky-700 shadow-[0_0_10px_rgba(56,189,248,0.7)]',
+    violet: 'border-violet-400 bg-violet-50 text-violet-700 shadow-[0_0_10px_rgba(167,139,250,0.7)]',
+    emerald: 'border-emerald-400 bg-emerald-50 text-emerald-700 shadow-[0_0_10px_rgba(52,211,153,0.7)]',
+    orange: 'border-orange-400 bg-orange-50 text-orange-700 shadow-[0_0_10px_rgba(251,146,60,0.75)]',
+  };
+  const dot: Record<string, string> = { sky: 'bg-sky-500', violet: 'bg-violet-500', emerald: 'bg-emerald-500', orange: 'bg-orange-500' };
+  return (
+    <div className="shrink-0 flex items-center gap-1.5 px-4 py-2 border-b border-st-line bg-white" role="status" aria-label="What the editor is using">
+      {chips.map((c) => (
+        <span key={c.key} title={c.tip} className={`flex-1 min-w-0 inline-flex items-center justify-center gap-1.5 rounded-full border px-2 py-1 text-[11px] font-medium tabular-nums transition-all duration-500 ${c.on ? glow[c.tone] : 'border-st-line text-st-mute/70'}`}>
+          <span className={`h-1.5 w-1.5 rounded-full shrink-0 ${c.on ? `${dot[c.tone]} animate-pulse` : 'bg-st-line'}`} aria-hidden />
+          {c.key}{c.value && <span className="font-normal opacity-80 truncate">{c.value}</span>}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+// After each turn or export: how long it used CPU, RAM, GPU and Lambda.
+function UsageTable({ u }: { u: UsageSum }) {
+  const t = (s: number) => (s <= 0 ? '0 s' : s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`);
+  const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
+  const renders = u.lambda.renders || (u.lambda.secs ? 1 : 0);
+  const rows: [string, string, string][] = [
+    ['CPU', t(u.cpu.secs), u.cpu.coreSecs ? `${u.cpu.coreSecs} core-seconds, peak ${u.cpu.peak}% of the CPU` : 'barely used'],
+    ['RAM', t(u.ram.secs), `peak ${gb(u.ram.peakMb)}`],
+    ['GPU', u.gpu.available ? t(u.gpu.secs) : 'n/a', !u.gpu.available ? 'no NVIDIA GPU found' : u.gpu.secs ? `peak ${u.gpu.peak}%` : 'not used'],
+    ['Lambda', t(u.lambda.secs), renders ? `${renders} cloud render${renders > 1 ? 's' : ''}${u.lambda.cost ? `, $${u.lambda.cost.toFixed(3)}` : ''}` : 'not used'],
+  ];
+  return (
+    <div className="rounded-lg border border-st-line text-xs overflow-hidden">
+      <div className="px-3 py-1.5 bg-st-surface/60 flex justify-between text-st-mute"><span className="font-medium text-st-ink">{u.label || 'Resources used'}</span><span className="tabular-nums">{t(u.seconds)} in all</span></div>
+      <table className="w-full tabular-nums">
+        <thead><tr className="text-left text-st-mute"><th className="px-3 py-1 font-medium">Used</th><th className="px-3 py-1 font-medium">Time in use</th><th className="px-3 py-1 font-medium">Details</th></tr></thead>
+        <tbody>{rows.map(([k, v, d]) => <tr key={k} className="border-t border-st-line"><td className="px-3 py-1 font-medium">{k}</td><td className="px-3 py-1">{v}</td><td className="px-3 py-1 text-st-mute">{d}</td></tr>)}</tbody>
+      </table>
+    </div>
+  );
+}
+
+function Chat({ events, progress, usage, queue, onUnqueue, running, busyElsewhere, error, onSay, bridge, id, draft, onDraftUsed, onClose, onStop, clip, onClipClear }: {
+  events: Ev[]; progress: Progress | null; usage: (UsageLive & { at: number }) | null; queue: Queued[]; onUnqueue: (qid: string) => void; running: boolean; busyElsewhere: string | null; error: string; onSay: (t: string) => void; bridge: Bridge; id: string;
   draft: string; onDraftUsed: () => void; onClose: () => void; onStop: () => void;
   clip?: AskClip | null; onClipClear?: () => void; // a clip picked on the timeline (right-click → Ask AI): the message is about it
 }) {
@@ -4376,6 +4489,7 @@ function Chat({ events, progress, queue, onUnqueue, running, busyElsewhere, erro
         <button onClick={onClose} className="p-1.5 rounded-md text-st-mute hover:text-st-ink hover:bg-st-surface" aria-label="Close chat"><X size={16} /></button>
       </header>
 
+      <UsageChips u={usage} />
       <div ref={list} className="flex-1 overflow-y-auto px-4 py-4 space-y-3 text-sm">
         {!shown.length && <p className="text-st-mute">The editor works the same way as editing in chat: it asks the intake questions, shows a plan, then a storyboard, then a preview, and exports the final only after you approve each step.</p>}
         {shown.map((e, i) => {
@@ -4389,6 +4503,7 @@ function Chat({ events, progress, queue, onUnqueue, running, busyElsewhere, erro
           );
           if (e.kind === 'error') return <ErrorNote key={i} text={e.text ?? ''} />;
           if (e.kind === 'note') return <p key={i} className="text-xs text-st-mute text-center">{e.text}</p>;
+          if (e.kind === 'usage') return <UsageTable key={i} u={e as unknown as UsageSum} />;
           if (e.kind === 'done') return <p key={i} className="text-[11px] text-st-mute/80">{e.ok ? 'Done' : 'Finished with an error'}{e.seconds ? ` in ${e.seconds >= 60 ? `${Math.round(e.seconds / 60)} min` : `${e.seconds} s`}` : ''}</p>;
           return null;
         })}

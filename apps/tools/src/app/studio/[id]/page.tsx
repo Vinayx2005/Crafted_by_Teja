@@ -16,10 +16,11 @@ import Calendar from './calendar';
 import Competition from './competition';
 import { Direction, PlaybookBox, usePlaybook } from './learnings';
 import Knowledge from './knowledge';
+import Stories from './stories';
 import VideoEditor from './video-editor';
 import Work from './work';
 
-const TITLES: Record<string, string> = { create: 'Create', calendar: 'Content Calendar', library: 'Library', knowledge: 'Knowledge', video: 'Video Editor', research: 'Research', settings: 'Brand Settings' };
+const TITLES: Record<string, string> = { create: 'Create', calendar: 'Content Calendar', stories: 'Scheduled Stories', library: 'Library', knowledge: 'Knowledge', video: 'Video Editor', research: 'Research', settings: 'Brand Settings' };
 
 export default function BrandScreen() {
   const { id } = useParams<{ id: string }>();
@@ -100,6 +101,9 @@ export default function BrandScreen() {
       <div hidden={section !== 'calendar'}><Calendar page={page} /></div>
 
       <div hidden={section !== 'knowledge'}><Knowledge page={page} /></div>
+
+      {/* Mounted only when open: the daily stories live in the editor bridge on this PC. */}
+      {section === 'stories' && <Stories page={page} />}
 
       {/* Mounted only when open: it talks to the editor bridge on this PC. */}
       {section === 'video' && <VideoEditor actions={videoActions} onProjectOpen={setVideoOpen} />}

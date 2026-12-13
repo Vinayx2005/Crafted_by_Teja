@@ -165,6 +165,27 @@ export default function Calendar({ page }: { page: Page }) {
   };
 
   const isToday = today();
+
+  // "Export as SQL": every topic of this brand as INSERT statements for the Work app (work.18startup.com),
+  // whose Supabase keeps the same calendar in the "studio" schema. Pasted into its SQL editor, the topics
+  // land on the brand with this brand's name; running it twice adds nothing twice. Completed ticks and
+  // script links stay behind (the scripts are not in that database).
+  function exportSql() {
+    const q = (v: string | null | undefined) => (v == null ? 'null' : `'${String(v).replace(/'/g, "''")}'`);
+    const arr = (a: string[]) => `array[${a.map(q).join(', ')}]::text[]`;
+    const rows = (entries ?? []).map((e) =>
+      `insert into studio.studio_calendar (brand_id, day, topic, notes, platforms, repeat, repeat_until)\n` +
+      `select b.id, ${q(e.day)}, ${q(e.topic)}, ${q(e.notes)}, ${arr(e.platforms ?? [])}, ${q(e.repeat)}, ${q(e.repeat_until)}\n` +
+      `from studio.studio_brands b where b.name = ${q(page.name)} and b.archived_at is null\n` +
+      `and not exists (select 1 from studio.studio_calendar x where x.brand_id = b.id and x.day = ${q(e.day)} and x.topic = ${q(e.topic)});`);
+    const sql = `-- ${rows.length} Content Calendar topics from "${page.name}", for the Work app's Supabase (SQL editor).\n` +
+      `-- They go to the brand named ${q(page.name)} there. Check: select id, name from studio.studio_brands;\n\n${rows.join('\n\n')}\n`;
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([sql], { type: 'text/plain' }));
+    a.download = `content-calendar-${page.name.replace(/[^\w-]+/g, '_')}.sql`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  }
   return (
     <div className="space-y-4">
       {dialog}
@@ -179,7 +200,11 @@ export default function Calendar({ page }: { page: Page }) {
         </div>
         <h2 className="text-lg font-semibold tracking-tight mr-1" aria-live="polite">{title}</h2>
         <button onClick={() => setCursor(today())} className="text-sm rounded-lg border border-st-line px-3 h-8 hover:bg-st-surface">Today</button>
-        <div className="ml-auto">
+        <div className="ml-auto flex items-center gap-2">
+          <button onClick={exportSql} disabled={!entries?.length} title="Download every topic as SQL, to paste into the Work app's Supabase (work.18startup.com)"
+            className="inline-flex items-center gap-1.5 text-sm rounded-lg border border-st-line px-3 h-8 hover:bg-st-surface disabled:opacity-50">
+            <Copy size={14} className="text-st-mute" aria-hidden /> Export as SQL
+          </button>
           <Popover align="right" trigger={({ open, toggle }) => (
             <button onClick={toggle} aria-haspopup="menu" aria-expanded={open} className="inline-flex items-center gap-1.5 text-sm rounded-lg border border-st-line px-3 h-8 hover:bg-st-surface">
               <CalendarDays size={14} className="text-st-mute" aria-hidden /> {view === 'month' ? 'Month' : 'Week'} <ChevronDown size={14} className="text-st-mute" aria-hidden />

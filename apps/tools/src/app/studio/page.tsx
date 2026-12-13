@@ -8,6 +8,7 @@ import { api, errorText, supabase } from '@/lib/studio/client';
 import { ROLES, type Role } from '@/lib/studio/roles';
 import type { Page } from '@/lib/studio/shared';
 import PageForm, { type PageValues } from './page-form';
+import { NAV } from './shell';
 import { btn, btnGhost, card, ErrorNote, field, Spinner, useConfirm } from './ui';
 
 export default function StudioHome() {
@@ -30,6 +31,11 @@ export default function StudioHome() {
   }, []);
 
   const admin = orgs.find((o) => o.role === 'owner' || o.role === 'admin');
+
+  // The section boxes open the brand used last (or the first one).
+  const [remembered, setRemembered] = useState('');
+  useEffect(() => { try { setRemembered(localStorage.getItem('studio-brand') ?? ''); } catch {} }, []);
+  const target = pages?.find((p) => p.id === remembered) ?? pages?.[0] ?? null;
 
   async function create(v: PageValues) {
     if (busy) return;
@@ -59,6 +65,28 @@ export default function StudioHome() {
       </div>
 
       <ErrorNote text={error} />
+
+      <div className="grid grid-cols-2 md:grid-cols-3 gap-3 mb-10">
+        {NAV.filter((n) => n.key !== 'home').map(({ key, label: text, icon: Icon }) => {
+          const inner = (
+            <>
+              <span className="h-11 w-11 rounded-xl bg-18-orange/10 text-18-orange flex items-center justify-center group-hover:bg-18-orange group-hover:text-white transition">
+                <Icon size={21} aria-hidden />
+              </span>
+              <span className="mt-4 block font-semibold text-st-ink">{text}</span>
+              <span className="mt-1 block text-sm text-st-mute leading-snug">{SECTION_NOTE[key]}</span>
+            </>
+          );
+          return target ? (
+            <Link key={key} href={`/studio/${target.id}?section=${key}`} className={`${card} group p-5 hover:border-18-orange/40 hover:shadow-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-18-orange/40`}>
+              {inner}
+            </Link>
+          ) : (
+            <div key={key} className={`${card} p-5 opacity-50`} title="Create a brand first">{inner}</div>
+          );
+        })}
+      </div>
+      {pages && pages.length > 0 && <h2 className="text-sm font-semibold text-st-ink mb-3">Brands</h2>}
 
       {creating && (
         <div className={`${card} p-5 mb-6`}>
@@ -97,6 +125,16 @@ export default function StudioHome() {
     </div>
   );
 }
+
+const SECTION_NOTE: Record<string, string> = {
+  calendar: 'Plan and schedule what to post.',
+  stories: 'A new moral story video every day.',
+  library: 'Your scripts and saved ideas.',
+  knowledge: 'Facts and sources the AI writes from.',
+  video: 'Edit footage into finished videos.',
+  research: 'Trends and competitors to learn from.',
+  settings: 'Voice, audience and languages.',
+};
 
 // People in the organisation, their roles and invitations. The server decides
 // what each role may do; this only hides buttons that would be refused.

@@ -1,13 +1,13 @@
 'use client';
 
-// Everything under /studio: the sign-in gate and the app frame (sidebar, brand
-// selector, profile menu). Row-level security and the API checks are the real
+// Everything under /studio: the sign-in gate and the app frame (top bar, brand
+// selector, profile menu; the sections are boxes on Home). Row-level security and the API checks are the real
 // locks; this only shows the right screen.
 
 import Link from 'next/link';
 import { usePathname, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { BookOpen, CalendarDays, Check, ChevronDown, ChevronsLeft, ChevronsRight, Clapperboard, FolderOpen, Home, LogOut, Menu, Palette, Search, X } from 'lucide-react';
+import { BookOpen, CalendarDays, Check, ChevronDown, Clapperboard, FolderOpen, Home, LogOut, Palette, Search, Sparkles } from 'lucide-react';
 import { api, configured, errorText, supabase } from '@/lib/studio/client';
 import { btn, btnGhost, card, ErrorNote, field, label, menuItem, Popover, Spinner } from './ui';
 
@@ -88,9 +88,10 @@ const Overlay = ({ children, center }: { children: React.ReactNode; center?: boo
 );
 const Box = ({ children }: { children: React.ReactNode }) => <div className={`${card} p-6 w-full max-w-sm`}>{children}</div>;
 
-const NAV = [
+export const NAV = [
   { key: 'home', label: 'Home', icon: Home },
   { key: 'calendar', label: 'Content Calendar', icon: CalendarDays },
+  { key: 'stories', label: 'Scheduled Stories', icon: Sparkles },
   { key: 'library', label: 'Library', icon: FolderOpen },
   { key: 'knowledge', label: 'Knowledge', icon: BookOpen },
   { key: 'video', label: 'Video Editor', icon: Clapperboard },
@@ -102,12 +103,7 @@ function Frame({ email, orgs, children }: { email: string; orgs: Org[]; children
   const pathname = usePathname();
   const params = useSearchParams();
   const [brands, setBrands] = useState<BrandLite[]>([]);
-  const [drawer, setDrawer] = useState(false);
   const [remembered, setRemembered] = useState('');
-  // The desktop sidebar can shrink to icons only, to give the page more room. Remembered in this browser.
-  const [mini, setMini] = useState(false);
-  useEffect(() => { try { setMini(localStorage.getItem('studio-sidebar-mini') === '1'); } catch {} }, []);
-  const toggleMini = () => setMini((m) => { try { localStorage.setItem('studio-sidebar-mini', m ? '0' : '1'); } catch {} return !m; });
 
   const brandId = pathname.match(/^\/studio\/([0-9a-f-]{36})/i)?.[1] ?? '';
   // The old Silence remover section is now part of the Video Editor (Remove pauses & fillers).
@@ -126,70 +122,24 @@ function Frame({ email, orgs, children }: { email: string; orgs: Org[]; children
       else setRemembered(localStorage.getItem('studio-brand') ?? '');
     } catch {}
   }, [brandId]);
-  useEffect(() => setDrawer(false), [pathname, section]);
 
   const current = brands.find((b) => b.id === brandId) ?? null;
-  const target = current ?? brands.find((b) => b.id === remembered) ?? brands[0] ?? null; // what the sidebar opens
+  const target = current ?? brands.find((b) => b.id === remembered) ?? brands[0] ?? null; // the brand a section link opens
   const org = orgs.find((o) => o.id === (current ?? target)?.organisation_id) ?? orgs[0];
   const href = (key: string) => (key === 'home' ? '/studio' : target ? `/studio/${target.id}?section=${key}` : '/studio');
 
-  const sidebar = (small: boolean) => (
-    <nav aria-label="Studio" className="flex flex-col h-full">
-      <div className={`flex items-center gap-2.5 h-14 shrink-0 ${small ? 'justify-center' : 'px-5'}`}>
-        <span className="h-7 w-7 rounded-lg bg-18-orange text-white flex items-center justify-center text-sm font-bold" aria-hidden>C</span>
-        {!small && <span className="font-semibold text-[15px] tracking-tight">Content Studio</span>}
-      </div>
-      <ul className={`${small ? 'px-2' : 'px-3'} py-2 space-y-0.5`}>
-        {NAV.map(({ key, label: text, icon: Icon }) => {
-          const active = section === key || (section === 'create' && key === 'library'); // Create is reached from the calendar or an opened script
-          return (
-            <li key={key}>
-              <Link
-                href={href(key)}
-                // Video Editor: clicking it again (same page) closes the open project and shows the projects.
-                onClick={key === 'video' ? () => window.dispatchEvent(new Event('studio-video-home')) : undefined}
-                aria-current={active ? 'page' : undefined}
-                title={small ? text : undefined}
-                className={`flex items-center gap-3 rounded-lg ${small ? 'justify-center px-0' : 'px-3'} py-2.5 min-h-[40px] text-sm transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-18-orange/40 ${active ? 'bg-18-orange/10 text-18-orange font-semibold' : 'text-st-ink/80 hover:bg-st-surface hover:text-st-ink'}`}
-              >
-                <Icon size={17} aria-hidden /> {small ? <span className="sr-only">{text}</span> : text}
-              </Link>
-            </li>
-          );
-        })}
-      </ul>
-      {!brands.length && !small && <p className="px-5 mt-3 text-xs text-st-mute">Create your first brand on Home to unlock the other sections.</p>}
-    </nav>
-  );
+  const sectionLabel = section === 'home' ? '' : section === 'create' ? 'Create' : NAV.find((n) => n.key === section)?.label ?? '';
 
   return (
     <Overlay>
-      {/* Desktop sidebar */}
-      <aside className={`hidden lg:flex flex-col ${mini ? 'w-16' : 'w-60'} shrink-0 border-r border-st-line bg-white transition-[width]`}>
-        <div className="min-h-0 flex-1">{sidebar(mini)}</div>
-        <button onClick={toggleMini} aria-label={mini ? 'Expand the menu' : 'Collapse the menu'} title={mini ? 'Expand the menu' : 'Collapse the menu'}
-          className={`m-2 flex items-center gap-2 rounded-lg py-2.5 min-h-[40px] text-sm text-st-mute hover:bg-st-surface hover:text-st-ink focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-18-orange/40 ${mini ? 'justify-center' : 'px-3'}`}>
-          {mini ? <ChevronsRight size={17} aria-hidden /> : <><ChevronsLeft size={17} aria-hidden /> Collapse</>}
-        </button>
-      </aside>
-
-      {/* Tablet and mobile drawer */}
-      {drawer && (
-        <div className="lg:hidden fixed inset-0 z-[60]">
-          <div className="absolute inset-0 bg-black/30" onClick={() => setDrawer(false)} aria-hidden />
-          <aside className="absolute inset-y-0 left-0 w-64 max-w-[85vw] bg-white border-r border-st-line shadow-xl">
-            <button onClick={() => setDrawer(false)} aria-label="Close menu" className="absolute top-3 right-3 p-2 text-st-mute hover:text-st-ink"><X size={18} /></button>
-            {sidebar(false)}
-          </aside>
-        </div>
-      )}
-
       <div className="flex-1 min-w-0 flex flex-col">
-        {/* The Video Editor uses the whole height on a computer: no top bar there (on phones and tablets it
-            stays, as it holds the menu button). */}
-        <header className={`h-14 shrink-0 border-b border-st-line flex items-center gap-2 px-3 md:px-6 ${section === 'video' ? 'lg:hidden' : ''}`}>
-          <button onClick={() => setDrawer(true)} aria-label="Open menu" className="lg:hidden p-2 -ml-1 rounded-lg text-st-ink hover:bg-st-surface"><Menu size={20} /></button>
-          <span className="lg:hidden font-semibold text-sm tracking-tight mr-1">Content Studio</span>
+        {/* No sidebar: the sections are boxes on Home. The logo goes back to Home from anywhere. */}
+        <header className="h-14 shrink-0 border-b border-st-line flex items-center gap-2 px-3 md:px-6">
+          <Link href="/studio" aria-label="Home" title="Home" className="flex items-center gap-2.5 rounded-lg px-1.5 py-1.5 -ml-1.5 mr-1 hover:bg-st-surface focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-18-orange/40">
+            <span className="h-7 w-7 rounded-lg bg-18-orange text-white flex items-center justify-center text-sm font-bold" aria-hidden>C</span>
+            <span className="hidden md:block font-semibold text-[15px] tracking-tight">Content Studio</span>
+          </Link>
+          <span className="hidden sm:block text-st-line" aria-hidden>|</span>
           <span className="hidden sm:block text-sm text-st-mute truncate max-w-[10rem]" title="Organisation">{org?.name}</span>
           <span className="hidden sm:block text-st-line" aria-hidden>/</span>
 
@@ -215,6 +165,17 @@ function Frame({ email, orgs, children }: { email: string; orgs: Org[]; children
               </div>
             )}
           </Popover>
+          {sectionLabel && (
+            <>
+              <span className="hidden sm:block text-st-line" aria-hidden>/</span>
+              <Link href={href(section === 'create' ? 'library' : section)}
+                // Video Editor: clicking it on the same page closes the open project and shows the projects.
+                onClick={section === 'video' ? () => window.dispatchEvent(new Event('studio-video-home')) : undefined}
+                className="hidden sm:block text-sm font-medium text-18-orange rounded-lg px-2 py-2 hover:bg-18-orange/10 truncate">
+                {sectionLabel}
+              </Link>
+            </>
+          )}
 
           <div className="flex-1" />
           <Popover
