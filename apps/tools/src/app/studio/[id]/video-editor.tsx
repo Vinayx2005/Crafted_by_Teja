@@ -19,7 +19,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { createPortal } from 'react-dom';
 import {
   ChevronLeft, ChevronRight, Gauge, ZoomIn, ZoomOut, CheckCircle2, Clapperboard, Clock, Flag, Keyboard, Magnet, MousePointer2, Trash2, Download, LayoutGrid, PenLine, Wand2, Eye, EyeOff, ExternalLink, FileText, Film, FolderPlus, Image as ImageIcon, Lock, LogIn, Maximize2,
-  MessageSquare, MessageSquarePlus, Minus, Music, Play, Plug, Paperclip, Plus, RefreshCw, ScanSearch, Scissors, Send, Sparkles, Square, Unlock, Upload, Volume2, VolumeX, X,
+  Loader2, MessageSquare, MessageSquarePlus, Minus, Music, Play, Plug, Paperclip, Plus, RefreshCw, ScanSearch, Scissors, Send, Sparkles, Square, Unlock, Upload, Volume2, VolumeX, X,
   Undo2, Redo2, Crosshair, Mic,
 } from 'lucide-react';
 import { btn, btnGhost, card, ErrorNote, field, label, Spinner, useConfirm } from '../ui';
@@ -29,6 +29,8 @@ import SilenceHome, { type SilenceLink } from './silence-home';
 import { warmSpeech } from '@/lib/studio/transcribe';
 import type { Word } from '@/lib/studio/unwanted';
 import type { Rec } from '@/lib/studio/silence-projects';
+import { api } from '@/lib/studio/client';
+import { useParams } from 'next/navigation';
 
 // The Silence remover's volume readings travel to the project folder as text.
 const toB64 = (u: Uint8Array) => { let s = ''; for (let i = 0; i < u.length; i += 0x8000) s += String.fromCharCode(...u.subarray(i, i + 0x8000)); return btoa(s); };
@@ -46,8 +48,11 @@ function SaveStatus({ save }: { save: { state: 'idle' | 'saving' | 'saved' | 'er
   );
 }
 
-const BRIDGE = 'http://127.0.0.1:4317';
-const TOKEN_KEY = 'studio-editor-token';
+// NEXT_PUBLIC_EDITOR_URL (e.g. https://editor.18startup.com) points the editor at the cloud
+// server. Unset: the bridge on this PC, as before.
+const BRIDGE = (process.env.NEXT_PUBLIC_EDITOR_URL || 'http://127.0.0.1:4317').replace(/\/+$/, '');
+const CLOUD = !/^http:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/.test(BRIDGE);
+const TOKEN_KEY = CLOUD ? 'studio-editor-cloud-token' : 'studio-editor-token';
 
 type Step = { key: string; label: string; done: boolean };
 type FileInfo = { name: string; path: string; size: number; modified: number; kind: 'video' | 'image' | 'audio' | 'text' | 'other' };
@@ -66,7 +71,7 @@ type Detail = {
 };
 // What a job is using right now (live, every 3 s) and, after it, for how long (the bridge's usage.mjs).
 type UsageLive = { cpu: { on: boolean; pct: number }; ram: { on: boolean; mb: number }; gpu: { on: boolean; pct: number; available: boolean }; lambda: { on: boolean } };
-type UsageSum = { label?: string; seconds: number; cpu: { secs: number; coreSecs: number; peak: number }; ram: { secs: number; peakMb: number }; gpu: { secs: number; peak: number; available: boolean }; lambda: { secs: number; cost?: number; renders?: number } };
+type UsageSum = { label?: string; seconds: number; cpu: { secs: number; coreSecs: number; peak: number }; ram: { secs: number; peakMb: number }; gpu: { secs: number; peak: number; available: boolean }; lambda: { secs: number; cost?: number; renders?: number }; claude?: { secs: number; turns: number } };
 type Ev = { at: number; kind: 'user' | 'assistant' | 'tool' | 'done' | 'error' | 'note' | 'state' | 'queue' | 'progress' | 'usage' | 'usage-live'; text?: string; name?: string; ok?: boolean; cost?: number | null; seconds?: number; running?: boolean; items?: Queued[] } & Partial<Progress>;
 // How far the AI editor's current turn is: the steps it reports (done of total, the step now running),
 // and how long this video's changes usually take (seconds), for an estimate before the first report.
@@ -79,6 +84,7 @@ type Conn = 'checking' | 'offline' | 'token' | 'ok';
 
 // ---------- bridge client ----------
 export function useBridge() {
+  const { id: brandId } = useParams<{ id: string }>();
   const [token, setTokenState] = useState('');
   const [conn, setConn] = useState<Conn>('checking');
   const [error, setError] = useState('');
@@ -95,16 +101,30 @@ export function useBridge() {
     const works = async (t: string) => !!t && !!(await fetch(`${BRIDGE}/api/health`, { headers: { 'X-Editor-Token': t } }).catch(() => null))?.ok;
     let t = saved;
     if (!(await works(t))) {
-      const r = await fetch(`${BRIDGE}/api/pair`).catch(() => null);
-      const j = r?.ok ? await r.json().catch(() => null) : null;
-      t = j?.token ?? '';
-      if (!(await works(t))) { setError('This page could not connect to the editor on this PC. Restart the editor and try again.'); return setConn('token'); }
+      if (CLOUD) {
+        // Cloud: Work checks you may edit and signs a short pass; the server swaps it for a session.
+        try {
+          const { ticket } = await api<{ ticket: string }>('editor.ticket', { brandId });
+          const r = await fetch(`${BRIDGE}/api/session`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ticket }) });
+          const j = r.ok ? await r.json().catch(() => null) : await r.json().catch(() => ({}));
+          if (!r.ok) throw new Error(j?.error || `The editor server said ${r.status}.`);
+          t = j?.token ?? '';
+        } catch (e) {
+          setError(`Could not sign in to the cloud editor: ${e instanceof Error ? e.message : String(e)}`);
+          return setConn('token');
+        }
+      } else {
+        const r = await fetch(`${BRIDGE}/api/pair`).catch(() => null);
+        const j = r?.ok ? await r.json().catch(() => null) : null;
+        t = j?.token ?? '';
+      }
+      if (!(await works(t))) { setError(CLOUD ? 'The cloud editor did not accept the sign-in.' : 'This page could not connect to the editor on this PC. Restart the editor and try again.'); return setConn('token'); }
       try { localStorage.setItem(TOKEN_KEY, t); } catch {}
     }
     setTokenState(t);
     setError('');
     setConn('ok');
-  }, []);
+  }, [brandId]);
 
   useEffect(() => {
     let t = '';
@@ -134,7 +154,7 @@ type Bridge = ReturnType<typeof useBridge>;
 // `onProjectOpen`: told whether a project is open, so the page can hide its own title then.
 export default function VideoEditor({ actions, onProjectOpen }: { actions?: HTMLElement | null; onProjectOpen?: (open: boolean) => void }) {
   const bridge = useBridge();
-  if (bridge.conn === 'checking') return <p className="text-st-mute text-sm flex items-center gap-2"><Spinner /> Looking for the editor on this PC…</p>;
+  if (bridge.conn === 'checking') return <p className="text-st-mute text-sm flex items-center gap-2"><Spinner /> {CLOUD ? 'Connecting to the editor…' : 'Looking for the editor on this PC…'}</p>;
   if (bridge.conn === 'offline') return <Offline onRetry={bridge.check} />;
   if (bridge.conn === 'token') return <NoConnect error={bridge.error} onRetry={bridge.check} />;
   return <Editor bridge={bridge} actions={actions ?? null} onProjectOpen={onProjectOpen} />;
@@ -144,13 +164,20 @@ function NoConnect({ error, onRetry }: { error: string; onRetry: () => void }) {
   return (
     <section className={`${card} p-6 max-w-xl space-y-3`}>
       <h2 className="font-semibold">Could not connect</h2>
-      <p className="text-sm text-st-mute leading-relaxed">{error} Close the Video Editor window on your PC, start it again, then press Try again.</p>
+      <p className="text-sm text-st-mute leading-relaxed">{error} {CLOUD ? 'Press Try again. If it keeps failing, the editor server needs a look.' : 'Close the Video Editor window on your PC, start it again, then press Try again.'}</p>
       <button onClick={onRetry} className={btn}><RefreshCw size={15} aria-hidden /> Try again</button>
     </section>
   );
 }
 
 export function Offline({ onRetry }: { onRetry: () => void }) {
+  if (CLOUD) return (
+    <section className={`${card} p-6 max-w-2xl`}>
+      <div className="flex items-center gap-2"><Plug size={18} className="text-18-orange" aria-hidden /><h2 className="font-semibold">The editor server is not answering</h2></div>
+      <p className="text-sm text-st-mute mt-2 leading-relaxed">The Video Editor runs on the cloud server, and it did not reply. It may be restarting. Wait a minute, then try again.</p>
+      <button onClick={onRetry} className={`${btn} mt-5`}><RefreshCw size={15} aria-hidden /> Try again</button>
+    </section>
+  );
   return (
     <section className={`${card} p-6 max-w-2xl`}>
       <div className="flex items-center gap-2"><Plug size={18} className="text-18-orange" aria-hidden /><h2 className="font-semibold">Start the editor on your PC</h2></div>
@@ -201,6 +228,9 @@ function Editor({ bridge, actions, onProjectOpen }: { bridge: Bridge; actions: H
 
   const open = selected && projects?.some((p) => p.id === selected) ? selected : '';
   useEffect(() => { onProjectOpen?.(!!open); }, [open, onProjectOpen]);
+  // The header's back button: with a project open it goes back to the projects, else to Home.
+  useEffect(() => { window.dispatchEvent(new CustomEvent('studio-video-project', { detail: !!open })); }, [open]);
+  useEffect(() => () => { window.dispatchEvent(new CustomEvent('studio-video-project', { detail: false })); }, []);
   useEffect(() => () => onProjectOpen?.(false), [onProjectOpen]);
   useEffect(() => {
     const home = () => { setSelected(''); load(); };
@@ -377,19 +407,19 @@ const BRIEF_QUESTIONS: { key: string; label: string; options: string[]; note?: s
   { key: 'format', label: 'Format', options: ['16:9 long-form', '9:16 Short', 'Both'] },
   { key: 'language', label: 'Language', options: ['English', 'Tenglish', 'Telugu'] },
   { key: 'style', label: 'Style', options: ['18startup brand, white elements, whiteboard scenes', 'my-style (Ankur Warikoo reference)', 'Other (say below)'] },
-  { key: 'audio', label: 'Audio', options: ['Original voice, untouched', 'Voice at 1.1x speed', 'Add a music bed under the voice'] },
-  { key: 'broll', label: 'B-roll', options: ['None', 'Sparse', 'Heavy'] },
-  { key: 'fx', label: 'Transitions & SFX', options: ['Minimal', 'A few more', 'None'] },
 ];
+// Format and Style start unselected: the draft can't start until both are picked.
+const BRIEF_REQUIRED = ['format', 'style'];
 // Skills that are tools of the edit, not a look: everything else in ~/.claude/skills is offered as a Style.
 const NOT_STYLE = (n: string) => n === 'long-form-whiteboard-animation' || n === 'telugu-captions' || n === 'resolve-handoff' || n.startsWith('remotion-');
-const BRIEF_DEFAULT: Brief = Object.fromEntries(BRIEF_QUESTIONS.map((q) => [q.key, q.options[0]]));
+const BRIEF_DEFAULT: Brief = { cleanup: 'Already clean (only verify)', grade: 'Already graded, leave it', captions: 'Yes, burned in + .srt', language: 'English' };
 
 function draftPrompt(id: string, b: Brief, savedBrief: boolean) {
   const lines = BRIEF_QUESTIONS.map((q) => `- ${q.label}: ${b[q.key]}`);
-  if (b.length) lines.push(`- Target length: ${b.length}`);
+  lines.push('- Audio, B-roll, transitions & SFX and length: decide them from the style; do not ask.');
   if (/ skill$/.test(b.style ?? '')) lines.push(`- Load the ${b.style.replace(/ skill$/, '')} skill (C:/Users/vinay/.claude/skills) and use it as the style, together with the long-form-whiteboard-animation rules.`);
   if (b.lowerThird) lines.push(`- Lower third (name, role): ${b.lowerThird}`);
+  if (b.broll?.trim()) lines.push(`- B-roll: use the clips at ${b.broll.trim().replace(/^"|"$/g, '')} (a file or folder on this PC) as the B-roll, where they fit what is being said.`);
   return [
     `Create the 1st draft of this video (projects/${id}), editing it the way we do in chat: follow D:\\Editing\\CLAUDE.md and the long-form-whiteboard-animation skill.`,
     '',
@@ -441,6 +471,7 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
   const [draft, setDraft] = useState('');
   const [video, setVideo] = useState<HTMLVideoElement | null>(null);
   const [muted, setMuted] = useState(false);
+  const [mutedClips, setMutedClips] = useState<string[]>([]); // sound tracks silenced in the live preview
   const [silenceOpen, setSilenceOpen] = useState<false | 'silence' | 'unwanted'>(false);
   // Closing the popup only hides it: work in progress (reading the sound, listening to the words) goes
   // on, and opening it again shows it as it was (playhead, zoom, selection). One per mode, kept while it
@@ -547,7 +578,7 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
       const ev = JSON.parse(m.data) as Ev;
       if (ev.kind === 'queue') { setQueue(ev.items ?? []); return; }
       if (ev.kind === 'usage-live') { setUsage({ ...(ev as unknown as UsageLive), at: Date.now() }); return; }
-      if (ev.kind === 'progress') { setProgress({ done: ev.done ?? 0, total: ev.total ?? 0, label: ev.label ?? '', started: ev.started ?? Date.now(), typical: ev.typical ?? 180 }); return; }
+      if (ev.kind === 'progress') { setProgress({ done: ev.done ?? 0, total: ev.total ?? 0, label: ev.label ?? '', started: ev.started ?? Date.now(), typical: ev.typical ?? 180, render: ev.render ?? null }); return; }
       if (ev.kind === 'state') {
         setRunning(!!ev.running);
         if (!ev.running) { setProgress(null); setUsage(null); }
@@ -914,10 +945,10 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
       <ErrorNote text={error} />
 
       {/* Editor grid, as sketched: media | player | meter, then AI features, then the timeline. */}
-      <div ref={gridRef} className="grid gap-3 grid-cols-1 lg:grid-cols-[minmax(240px,1fr)_auto_64px] lg:grid-rows-[minmax(300px,1fr)_auto_auto] lg:h-[calc(100vh-9rem)] lg:min-h-[640px]">
+      <div ref={gridRef} className="grid gap-3 grid-cols-1 lg:grid-cols-[minmax(240px,1fr)_auto_64px] lg:grid-rows-[minmax(300px,1fr)_auto_auto] lg:h-[calc(100vh-5.5rem)] lg:min-h-[640px]">
         <MediaPanel boxRef={mediaRef} d={d} bridge={bridge} view={view} onOpen={setView} onChanged={refresh}
           pickKey={pick ? `${pick.key}:${pick.index}` : ''}
-          editPanel={<EditPanel data={timeline?.data ?? null} pick={pick} onSet={(sets) => pick && patch(pick, sets)} x={editExtras}
+          editPanel={<EditPanel data={timeline?.data ?? null} pick={pick} onSet={(sets) => pick && patch(pick, sets)} onSetAll={(sets) => patch({ key: 'segments', index: -2 }, sets)} x={editExtras}
             onOp={async (ed) => { // a timeline change from the Edit tab (clip speed); the clip stays selected
               await flushEdits();
               try {
@@ -931,7 +962,7 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
         <Viewer width={playerW} d={d} bridge={bridge} view={view} onVideo={setVideo} program={program} vertical={vertical}
           onProgram={() => program && setView({ kind: 'video', path: program.path, name: program.name })}
           clock={clock} canPlayTimeline={!!firstCut} onPlayTimeline={playTimeline}
-          live={liveOn ? live : null} liveProps={liveOn ? (before && timeline?.data ? ungraded(timeline.data) : timeline?.data ?? null) : null} badge={before && liveOn ? 'Before: no colour grade' : null} canLive={tlView && canLive} liveAvailable={canLive} graphics={graphics} onGraphics={toggleGraphics} />
+          live={liveOn ? live : null} liveProps={liveOn && timeline?.data ? withMuted(before ? ungraded(timeline.data) : timeline.data, mutedClips) : null} badge={before && liveOn ? 'Before: no colour grade' : null} canLive={tlView && canLive} liveAvailable={canLive} graphics={graphics} onGraphics={toggleGraphics} />
         <div className="hidden lg:block lg:row-span-3 lg:col-start-3 lg:row-start-1"><Meter video={video} muted={muted} onMute={() => setMuted((m) => !m)}
           gain={isTestimonial ? num(timeline?.data?.voiceVolume) ?? 1 : 1}
           gainSrc={isTestimonial && typeof timeline?.data?.src === 'string' ? (timeline.data.src as string).split('/').pop() : undefined}
@@ -944,6 +975,8 @@ function Workspace({ id, bridge, project, onBack, onChanged }: { id: string; bri
           viewPath={view?.kind === 'video' ? view.path : null} programPath={program?.path ?? null} programName={program?.name ?? null}
           programFresh={programFresh} clock={clock} timelineMode={view?.kind === 'video' && !!view.timeline} live={liveOn ? live : null}
           onOpen={openAt} muted={muted} onMute={() => setMuted((m) => !m)}
+          mutedClips={liveOn ? mutedClips : null}
+          onMuteClips={(refs, on) => setMutedClips((m) => (on ? [...new Set([...m, ...refs])] : m.filter((r) => !refs.includes(r))))}
           notice={tlNote} onDismiss={() => setTlNote(null)}
           magnetic={magnetic} onMagnetic={toggleMagnetic}
           markers={markers} onMarkers={(m) => { setMarkers(m); saving(bridge.call(`/api/p/state?id=${encodeURIComponent(id)}`, { markers: m })).catch(() => {}); }}
@@ -1257,6 +1290,23 @@ function MediaPanel({ boxRef, d, bridge, view, onOpen, onChanged, pickKey, editP
 const NEUTRAL = { contrast: 1, saturate: 1, brightness: 1 };
 function ungraded(data: Obj): Obj {
   return { ...data, grade: Array.isArray(data.segments) ? NEUTRAL : {}, segments: Array.isArray(data.segments) ? data.segments.map((sg) => (isObj(sg) ? { ...sg, grade: NEUTRAL } : sg)) : data.segments };
+}
+
+// The edit with some sound tracks silenced, for the live preview only (the mute buttons on the timeline).
+// muted holds "key:index" of each silenced sound clip (index -1: a single object, like the music).
+const muteRef = (c: { ref: { key: string; index: number } }) => `${c.ref.key}:${c.ref.index}`;
+function withMuted(data: Obj, muted: string[]): Obj {
+  if (!muted.length) return data;
+  const off = new Set(muted);
+  const out: Obj = { ...data };
+  const list = (key: string) => {
+    if (!Array.isArray(data[key])) return;
+    out[key] = (data[key] as unknown[]).map((x, i) => (isObj(x) && off.has(`${key}:${i}`) ? { ...x, volume: 0 } : x));
+  };
+  list('segments'); list('sfx'); list('sounds'); list('audio'); list('elements');
+  if (off.has('src:-1')) out.voiceVolume = 0;
+  if (off.has('music:-1') && isObj(data.music)) out.music = { ...data.music, volume: 0, duckVolume: 0 };
+  return out;
 }
 
 // ---------- Edit tab: the clip selected on the timeline ----------
@@ -1688,7 +1738,7 @@ type EditExtras = {
   afx: { busy: boolean; error: string | null }; onLayer: (dir: 1 | -1) => void;
   onKaraoke: (k: { on: boolean; color: string }) => void; onSrt: (caps: { start: number; end: number; text: string }[], mode: 'replace' | 'add') => void;
 };
-function EditPanel({ data, pick, onSet, onOp, x }: { data: Obj | null; pick: Picked | null; onSet: (sets: SetOp[]) => void; onOp?: (ed: TimelineEdit) => void; x?: EditExtras }) {
+function EditPanel({ data, pick, onSet, onSetAll, onOp, x }: { data: Obj | null; pick: Picked | null; onSet: (sets: SetOp[]) => void; onSetAll?: (sets: SetOp[]) => void; onOp?: (ed: TimelineEdit) => void; x?: EditExtras }) {
   if (!pick) return <p className="p-4 text-sm text-st-mute">Click a clip on the timeline to edit it here, or use <b>Add</b> on the timeline for text, shapes, emoji, images and backgrounds.</p>;
   const it = itemAt(data, pick);
   if (!it) return <p className="p-4 text-sm text-st-mute">That clip is no longer in the edit. Click another clip on the timeline.</p>;
@@ -1717,6 +1767,11 @@ function EditPanel({ data, pick, onSet, onOp, x }: { data: Obj | null; pick: Pic
   const pct = (v: number) => `${Math.round(v * 100)}%`;
   const px = (v: number) => `${v > 0 ? '+' : ''}${Math.round(v)} px`;
   const changed = f('x', 0) !== 0 || f('y', 0) !== 0 || f('scale', 1) !== 1 || f('opacity', 1) !== 1;
+  // A footage cut: give every footage cut this one's position and size (like the Color tab's Apply to all clips).
+  const cuts = Array.isArray(data?.segments) ? data!.segments.length : 0;
+  const toAll = onSetAll && pick.key === 'segments' && pick.track === 'V1' && cuts > 1
+    ? () => onSetAll(['x', 'y', 'scale', 'opacity'].map((k) => ({ path: ['fx', k], value: f(k, k === 'scale' || k === 'opacity' ? 1 : 0) })))
+    : null;
   return (
     <div className="p-3 space-y-4">
       <div>
@@ -1727,7 +1782,11 @@ function EditPanel({ data, pick, onSet, onOp, x }: { data: Obj | null; pick: Pic
         <section className="space-y-3" aria-label="Position, size and opacity">
           <div className="flex items-center justify-between">
             <h3 className="text-xs font-semibold uppercase tracking-wider text-st-mute">Position &amp; size</h3>
-            {changed && <button onClick={() => onSet([{ path: ['fx', 'x'], value: 0 }, { path: ['fx', 'y'], value: 0 }, { path: ['fx', 'scale'], value: 1 }, { path: ['fx', 'opacity'], value: 1 }])} className="text-xs text-18-orange hover:underline">Reset</button>}
+            <div className="flex items-center gap-3">
+              {toAll && <button onClick={toAll} title={`Give all ${cuts} footage clips this clip's position, size and opacity`}
+                className="rounded-full border border-st-line px-2.5 py-0.5 text-xs font-medium text-st-ink hover:border-18-orange/50">Apply to all clips</button>}
+              {changed && <button onClick={() => onSet([{ path: ['fx', 'x'], value: 0 }, { path: ['fx', 'y'], value: 0 }, { path: ['fx', 'scale'], value: 1 }, { path: ['fx', 'opacity'], value: 1 }])} className="text-xs text-18-orange hover:underline">Reset</button>}
+            </div>
           </div>
           <EditRow label="Move left / right" value={f('x', 0)} min={-1920} max={1920} step={1} shown={px} onChange={(v) => onSet([{ path: ['fx', 'x'], value: v }])} />
           <EditRow label="Move up / down" value={f('y', 0)} min={-1080} max={1080} step={1} shown={px} onChange={(v) => onSet([{ path: ['fx', 'y'], value: v }])} />
@@ -2527,17 +2586,31 @@ function BriefDialog({ bridge, name, savedBrief, onClose, onStart }: { bridge: B
     q.key !== 'style' ? q.options : [...q.options.slice(0, -1), ...skills.map((k) => `${k.name} skill`), q.options[q.options.length - 1]];
   const hint = (o: string) => skills.find((k) => `${k.name} skill` === o)?.description;
   const set = (k: string, v: string) => setB((x) => ({ ...x, [k]: v }));
+  const missing = BRIEF_REQUIRED.filter((k) => !b[k]);
+  const [tried, setTried] = useState(false);
+  const start = () => { if (missing.length) setTried(true); else onStart(b); };
+  // B-roll: picked with the Windows "Select folder" window (the bridge opens it on this PC), never typed.
+  const [picking, setPicking] = useState(false);
+  const [pickError, setPickError] = useState('');
+  const pickBroll = async () => {
+    setPicking(true); setPickError('');
+    try {
+      const r = await bridge.call<{ path?: string; cancelled?: boolean }>('/api/pick-folder', { title: 'Choose the B-roll folder' });
+      if (r.path) set('broll', r.path);
+    } catch (e) { setPickError((e as Error).message); } finally { setPicking(false); }
+  };
   return (
     <Modal title="Create the 1st draft" onClose={onClose}
       sub={<>The AI editor edits <b className="text-st-ink">{name}</b> the way you edit in chat, makes the storyboard, and stops for your approval before it edits the draft.{savedBrief ? ' The saved brief (work/brief.md) is used too; your answers here win where they differ.' : ''}</>}
       footer={<>
+        {tried && missing.length > 0 && <span role="alert" className="mr-auto text-sm text-red-600">Select a {missing.join(' and a ')} to create the draft.</span>}
         <button onClick={onClose} className={btnGhost}>Cancel</button>
-        <button onClick={() => onStart(b)} className={btn}><Wand2 size={15} aria-hidden /> Create 1st draft</button>
+        <button onClick={start} className={btn}><Wand2 size={15} aria-hidden /> Create 1st draft</button>
       </>}>
       <div className="space-y-4">
         {BRIEF_QUESTIONS.map((q) => (
-          <fieldset key={q.key}>
-            <legend className={label}>{q.label}</legend>
+          <fieldset key={q.key} className={tried && missing.includes(q.key) ? 'rounded-lg ring-2 ring-red-300 p-2 -m-2' : undefined}>
+            <legend className={label}>{q.label}{BRIEF_REQUIRED.includes(q.key) && <span className="text-red-600"> *</span>}</legend>
             <div className="flex flex-wrap gap-1.5">
               {optionsOf(q).map((o) => (
                 <button key={o} type="button" onClick={() => set(q.key, o)} aria-pressed={b[q.key] === o} title={hint(o)}
@@ -2546,15 +2619,22 @@ function BriefDialog({ bridge, name, savedBrief, onClose, onStart }: { bridge: B
             </div>
           </fieldset>
         ))}
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className={label} htmlFor="brief-length">Target length (optional)</label>
-            <input id="brief-length" value={b.length ?? ''} onChange={(e) => set('length', e.target.value)} placeholder="e.g. about 3 minutes" className={field} />
+        <div>
+          <label className={label} htmlFor="brief-lt">Lower third: name, role (optional)</label>
+          <input id="brief-lt" value={b.lowerThird ?? ''} onChange={(e) => set('lowerThird', e.target.value)} placeholder="e.g. Teja Surishetti, Co-founder & COO, 18startup" className={field} />
+        </div>
+        <div>
+          <label className={label} htmlFor="brief-broll">B-roll folder (optional)</label>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={pickBroll} disabled={picking} className={`${btnGhost} shrink-0`}>
+              {picking ? <Loader2 size={15} className="animate-spin" aria-hidden /> : <Upload size={15} aria-hidden />} {picking ? 'Choosing…' : 'Upload'}
+            </button>
+            <input id="brief-broll" value={b.broll ?? ''} readOnly tabIndex={-1} placeholder="Click Upload and choose the B-roll folder"
+              title={b.broll || undefined} className={`${field} bg-st-surface text-st-mute cursor-default focus:ring-0 focus:border-st-line`} />
+            {b.broll && <button type="button" onClick={() => set('broll', '')} className="shrink-0 p-1.5 rounded-md text-st-mute hover:text-st-ink hover:bg-st-surface" aria-label="Remove the B-roll folder"><X size={15} /></button>}
           </div>
-          <div>
-            <label className={label} htmlFor="brief-lt">Lower third: name, role (optional)</label>
-            <input id="brief-lt" value={b.lowerThird ?? ''} onChange={(e) => set('lowerThird', e.target.value)} placeholder="e.g. Teja Surishetti, Co-founder & COO, 18startup" className={field} />
-          </div>
+          {picking && <p className="mt-1 text-xs text-st-mute">The folder window is open on this PC (it may be behind this browser).</p>}
+          {pickError && <p className="mt-1 text-xs text-red-600">{pickError}</p>}
         </div>
         <div>
           <label className={label} htmlFor="brief-notes">What do you want in this video?</label>
@@ -3242,10 +3322,12 @@ function Tip({ label, keys, children, wide }: { label: string; keys?: string; ch
 
 const SPEEDS = [1, 1.5, 2, 2.5, 3];
 
-function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath, programFresh, programName, clock, timelineMode, live: liveCtl, onOpen, muted, onMute, onDropMedia, notice, onUndo, onDismiss, magnetic, onMagnetic, markers, onMarkers, onEdit, onPick, audio, onRedo, addMenu, onAsk, switcher }: {
+function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath, programFresh, programName, clock, timelineMode, live: liveCtl, onOpen, muted, onMute, mutedClips, onMuteClips, onDropMedia, notice, onUndo, onDismiss, magnetic, onMagnetic, markers, onMarkers, onEdit, onPick, audio, onRedo, addMenu, onAsk, switcher }: {
   data: Obj | null; file: string | null; srcPrefix: string; video: HTMLVideoElement | null; player: HTMLVideoElement | null;
   viewPath: string | null; programPath: string | null; programFresh: boolean; programName: string | null; clock: Clock; timelineMode: boolean; live: Live | null;
   onOpen: (path: string, start: number, play: boolean) => void; muted: boolean; onMute: () => void;
+  // Per-track mute in the live preview (null: no live preview, so the speaker buttons mute everything).
+  mutedClips?: string[] | null; onMuteClips?: (refs: string[], mute: boolean) => void;
   onDropMedia: (m: DropMedia, track: TrackKey, at: number) => void;
   notice: { text: string; error?: boolean; undo?: boolean } | null; onUndo: () => void; onDismiss: () => void;
   magnetic: boolean; onMagnetic: () => void; markers: number[]; onMarkers: (m: number[]) => void; onEdit: (e: TimelineEdit) => void;
@@ -3256,6 +3338,10 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
   onAsk?: (c: Clip) => void; // right-click a clip → Ask AI about it
   switcher?: React.ReactNode; // which timeline (version of the edit) is open
 }) {
+  // Notices ("Change saved. Undo") show in the top bar beside the Video Editor button (shell.tsx), not
+  // above the tracks, so the timeline never shifts when one appears.
+  const [noticeSlot, setNoticeSlot] = useState<HTMLElement | null>(null);
+  useEffect(() => { if (notice) setNoticeSlot(document.getElementById('video-editor-notice')); }, [notice]);
   // Right-click menu on a clip.
   const [ctxMenu, setCtxMenu] = useState<{ x: number; y: number; c: Clip } | null>(null);
   useEffect(() => {
@@ -4000,12 +4086,13 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
           )}
         </div>
       )}
-      {notice && (
-        <div className={`flex flex-wrap items-center gap-2 px-3 py-1.5 border-b border-st-line text-xs shrink-0 ${notice.error ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-900'}`} role="status">
-          <span className="flex-1 min-w-[12rem]">{notice.text}</span>
-          {notice.undo && <button onClick={onUndo} className="rounded-full border border-current/30 px-2.5 py-0.5 font-medium hover:bg-white/60">Undo</button>}
-          <button onClick={onDismiss} className="p-0.5 opacity-70 hover:opacity-100" aria-label="Dismiss"><X size={13} /></button>
-        </div>
+      {notice && noticeSlot && createPortal(
+        <span className={`inline-flex min-w-0 items-center gap-1.5 rounded-full pl-2.5 pr-1 py-0.5 text-xs ${notice.error ? 'bg-red-50 text-red-800' : 'bg-emerald-50 text-emerald-900'}`} role="status">
+          <span className="truncate max-w-[22rem]" title={notice.text}>{notice.text}</span>
+          {notice.undo && <button onClick={onUndo} className="rounded-full border border-current/30 px-2 py-px font-medium hover:bg-white/60">Undo</button>}
+          <button onClick={onDismiss} className="p-0.5 opacity-70 hover:opacity-100" aria-label="Dismiss"><X size={12} /></button>
+        </span>,
+        noticeSlot,
       )}
       {!data ? (
         // No edit yet: the whole area takes a first video as the opening footage.
@@ -4052,11 +4139,19 @@ function Timeline({ data, file, srcPrefix, video, player, viewPath, programPath,
                     <button onClick={() => setLocked((l) => ({ ...l, [tr.key]: !l[tr.key] }))} className={`p-0.5 hover:text-st-ink ${locked[tr.key] ? 'text-18-orange' : 'text-st-mute'}`} aria-label={locked[tr.key] ? `Unlock ${tr.name}` : `Lock ${tr.name}`} title={locked[tr.key] ? 'Unlock track' : 'Lock track'}>
                       {locked[tr.key] ? <Lock size={13} /> : <Unlock size={13} />}
                     </button>
-                    {tr.audio && (
-                      <button onClick={onMute} className={`p-0.5 hover:text-st-ink ${muted ? 'text-18-orange' : 'text-st-mute'}`} aria-label={muted ? 'Unmute audio' : 'Mute audio'} title={muted ? 'Unmute' : 'Mute'}>
-                        {muted ? <VolumeX size={13} /> : <Volume2 size={13} />}
-                      </button>
-                    )}
+                    {tr.audio && (() => {
+                      // With the live preview each sound track mutes on its own; without it (plain video) all sound.
+                      const refs = [...new Set(row.lane.map(muteRef))];
+                      const own = !!mutedClips && !!onMuteClips;
+                      const empty = own && !refs.length; // nothing on this track to mute
+                      const off = own ? !empty && refs.every((r) => mutedClips!.includes(r)) : muted;
+                      const toggle = own ? () => { if (!empty) onMuteClips!(refs, !off); } : onMute;
+                      return (
+                        <button onClick={toggle} disabled={empty} className={`p-0.5 hover:text-st-ink disabled:opacity-40 disabled:hover:text-st-mute ${off ? 'text-18-orange' : 'text-st-mute'}`} aria-label={off ? `Unmute ${row.name}` : `Mute ${row.name}`} title={off ? 'Unmute this track' : own ? 'Mute this track' : 'Mute'}>
+                          {off ? <VolumeX size={13} /> : <Volume2 size={13} />}
+                        </button>
+                      );
+                    })()}
                   </div>
                 );
               })}
@@ -4338,6 +4433,8 @@ function UsageTable({ u }: { u: UsageSum }) {
   const gb = (mb: number) => (mb >= 1024 ? `${(mb / 1024).toFixed(1)} GB` : `${mb} MB`);
   const renders = u.lambda.renders || (u.lambda.secs ? 1 : 0);
   const rows: [string, string, string][] = [
+    // Claude's thinking and writing time (the model, not the tools it ran); AI editor turns only.
+    ...(u.claude ? [['Claude', t(u.claude.secs), `thinking and writing${u.claude.turns ? `, ${u.claude.turns} step${u.claude.turns > 1 ? 's' : ''}` : ''}${u.claude.secs > u.seconds ? ' (calls running at the same time are added up)' : ''}`] as [string, string, string]] : []),
     ['CPU', t(u.cpu.secs), u.cpu.coreSecs ? `${u.cpu.coreSecs} core-seconds, peak ${u.cpu.peak}% of the CPU` : 'barely used'],
     ['RAM', t(u.ram.secs), `peak ${gb(u.ram.peakMb)}`],
     ['GPU', u.gpu.available ? t(u.gpu.secs) : 'n/a', !u.gpu.available ? 'no NVIDIA GPU found' : u.gpu.secs ? `peak ${u.gpu.peak}%` : 'not used'],
@@ -4351,6 +4448,41 @@ function UsageTable({ u }: { u: UsageSum }) {
         <tbody>{rows.map(([k, v, d]) => <tr key={k} className="border-t border-st-line"><td className="px-3 py-1 font-medium">{k}</td><td className="px-3 py-1">{v}</td><td className="px-3 py-1 text-st-mute">{d}</td></tr>)}</tbody>
       </table>
     </div>
+  );
+}
+
+// Lambda / Local switch beside the AI editor title. On (Lambda, the default): renders, storyboard stills
+// and cut sources run on AWS Lambda as set up, with this PC as the fallback. Off (Local): every step runs
+// on this PC (graphics card / CPU). The bridge keeps it for this PC (.compute-local in the editing
+// folder), so exports, the AI editor and the daily stories all follow it. Hidden on an older bridge.
+function ComputeSwitch({ bridge }: { bridge: Bridge }) {
+  const [mode, setMode] = useState<'lambda' | 'local' | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [err, setErr] = useState('');
+  const { call } = bridge;
+  useEffect(() => {
+    let live = true;
+    call<{ mode: 'lambda' | 'local' }>('/api/compute').then((r) => { if (live) setMode(r.mode); }).catch(() => {});
+    return () => { live = false; };
+  }, [call]);
+  if (!mode) return null;
+  const on = mode === 'lambda';
+  async function flip() {
+    const next = on ? 'local' : 'lambda';
+    setSaving(true); setErr('');
+    try { setMode((await bridge.call<{ mode: 'lambda' | 'local' }>('/api/compute', { mode: next })).mode); }
+    catch (e) { setErr((e as Error).message); }
+    finally { setSaving(false); }
+  }
+  return (
+    <button type="button" role="switch" aria-checked={on} onClick={flip} disabled={saving}
+      title={err || (on ? 'Lambda: renders, stills and cuts run on AWS Lambda (this PC is the backup). Click to run everything on this PC.' : 'Local: everything runs on this PC (graphics card). Click to use AWS Lambda.')}
+      className="inline-flex items-center gap-1.5 rounded-full px-1 py-0.5 text-[11px] font-medium text-st-mute hover:bg-st-surface disabled:opacity-60">
+      <span className={`relative inline-block h-4 w-7 rounded-full transition-colors ${on ? 'bg-18-orange' : 'bg-st-line'}`} aria-hidden>
+        <span className={`absolute top-0.5 h-3 w-3 rounded-full bg-white shadow transition-all ${on ? 'left-3.5' : 'left-0.5'}`} />
+      </span>
+      <span className={err ? 'text-red-600' : on ? 'text-st-ink' : ''}>{on ? 'Lambda' : 'Local'}</span>
+    </button>
   );
 }
 
@@ -4482,7 +4614,9 @@ function Chat({ events, progress, usage, queue, onUnqueue, running, busyElsewher
       {dialog}
       <header className="flex items-center gap-2 px-4 h-14 border-b border-st-line shrink-0">
         <Sparkles size={16} className="text-18-orange" aria-hidden />
-        <h2 className="text-sm font-semibold flex-1">AI editor</h2>
+        <h2 className="text-sm font-semibold">AI editor</h2>
+        <ComputeSwitch bridge={bridge} />
+        <span className="flex-1" />
         <span className={`h-2 w-2 rounded-full ${running ? 'bg-18-orange animate-pulse' : 'bg-emerald-500'}`} aria-hidden />
         <span className="text-xs text-st-mute">{running ? 'Working…' : 'Ready'}</span>
         <button onClick={newChat} disabled={running} className="p-1.5 rounded-md text-st-mute hover:text-st-ink hover:bg-st-surface disabled:opacity-40" aria-label="New conversation" title="New conversation"><MessageSquarePlus size={16} /></button>
@@ -4530,6 +4664,8 @@ function Chat({ events, progress, usage, queue, onUnqueue, running, busyElsewher
             className="rounded-full border border-st-line px-2.5 py-1 hover:border-18-orange/50 hover:text-18-orange disabled:opacity-40" title="Add a learning or a change to the editing skill, for all future videos">Update the skill</button>
           <button onClick={() => prefill('Create a new skill called "" that does this, and use it when: ')}
             className="rounded-full border border-st-line px-2.5 py-1 hover:border-18-orange/50 hover:text-18-orange disabled:opacity-40" title="Make a new skill from your description or an attached file (SKILL.md, notes, a .zip)">New skill</button>
+          <button onClick={() => prefill('Export Final')}
+            className="rounded-full border border-18-orange/40 text-18-orange px-2.5 py-1 hover:bg-18-orange/10 disabled:opacity-40" title="Fills in a message asking for the final export; check it and press send">Export final</button>
         </div>
         {files.length > 0 && (
           <ul className="flex flex-wrap gap-1.5" aria-label="Attached files">

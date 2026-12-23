@@ -7,6 +7,7 @@ import { cleanSource, newRef } from '@/lib/studio/safety';
 import * as team from '@/lib/studio/team';
 import { MAX_REVIEW_WORDS, parseReview, reviewPrompt } from '@/lib/studio/unwanted';
 import * as knowledge from '@/lib/studio/knowledge';
+import { signEditorTicket } from '@/lib/studio/editor-ticket';
 import { knowledgeFor } from '@/lib/studio/knowledge';
 import { findChannels, googleNews, googleTrends, hackerNews, hasYouTube, langCode, recentVideos, shortQuery, suggestions, topVideos, wikipedia, withFallback, type Source } from '@/lib/studio/sources';
 import { competitorBrief, editLessonPrompt, ideasPrompt, keywordsPrompt, learnedBlock, planPrompt, playbookPrompt, playbookText, readReelPrompt, revisePrompt, scriptPrompt, summarisePrompt, trendsPrompt, watchPrompt } from '@/lib/studio/prompts';
@@ -541,6 +542,8 @@ const ACTIONS: Record<string, Def> = {
   trends: { need: 'editor', ref: brandRef, run: (b) => trends(b) },
   ideas: { need: 'editor', ref: brandRef, run: (b) => ideas(b) },
   // Knowledge: documents and notes the writer may use.
+  // The cloud Video Editor: a short pass for the editor server (see lib/studio/editor-ticket.ts).
+  'editor.ticket': { need: 'editor', ref: brandRef, run: async (_b, p) => signEditorTicket(p.kind === 'user' ? p.email : '') },
   'knowledge.list': { need: 'viewer', ref: brandRef, run: (b) => knowledge.list(b) },
   'knowledge.get': { need: 'viewer', ref: brandRef, run: (b) => knowledge.get(b) },
   'knowledge.add': { need: 'editor', ref: brandRef, run: (b, p) => knowledge.add(b, who(p)) },

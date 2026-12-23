@@ -6,7 +6,7 @@
 // is added to the Content Calendar on its day, once.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarCheck, Check, ExternalLink, Lock, Play, RefreshCw, Settings2, Sparkles, Square } from 'lucide-react';
+import { CalendarCheck, Check, UploadCloud, ExternalLink, Loader2, Lock, Play, RefreshCw, Settings2, Sparkles, Square } from 'lucide-react';
 import { errorText, supabase } from '@/lib/studio/client';
 import type { Page } from '@/lib/studio/shared';
 import { btn, btnGhost, card, ErrorNote, field, label, Spinner } from '../ui';
@@ -23,9 +23,12 @@ type Story = {
   createdAt: number; scheduledFor: number; voicesSavedAt?: number; startedAt?: number; finishedAt?: number;
   video?: string; seconds?: number | null; videoSize?: number | null; poster?: string | null; calendarEntryId?: string | null;
   error?: string | null; failedAt?: 'script' | 'video'; hold?: boolean; handMade?: boolean; activity?: string; render?: Render; missing?: string[]; dir?: string;
+  nextRetryAt?: number | null; away?: boolean; userStopped?: boolean; // a failed story is tried again by the bridge
+  inDrive?: boolean; uploading?: number | null; drive?: { status: 'done' | 'failed'; link?: string; error?: string; nextAt?: number };
 };
-type Settings = { enabled: boolean; scriptAt: string; dueAt: string };
-type List = { settings: Settings; today: string; writing: string | null; producing: string | null; stories: Story[]; voices: Voice[]; batch?: string[] };
+type DriveStatus = { connected: boolean; connecting: boolean; url: string | null; message: string };
+type Settings = { enabled: boolean; scriptAt: string; dueAt: string; drive?: { enabled: boolean; folder: string } };
+type List = { settings: Settings; today: string; writing: string | null; producing: string | null; stories: Story[]; voices: Voice[]; batch?: string[]; driveStatus?: DriveStatus };
 
 const STATUS: Record<Status, { text: string; cls: string }> = {
   writing: { text: 'Writing the script', cls: 'bg-sky-50 text-sky-700' },
@@ -54,6 +57,7 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showDrive, setShowDrive] = useState(false);
   const [tab, setTab] = useState<'scripts' | 'voices'>('scripts');
   const { call } = bridge;
 
@@ -62,7 +66,7 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
   }, [call]);
 
   // Fast while something is happening, slow otherwise.
-  const active = !!data?.batch?.length || !!data?.stories.some((s) => ['writing', 'queued', 'producing'].includes(s.status));
+  const active = !!data?.batch?.length || !!data?.driveStatus?.connecting || !!data?.stories.some((s) => s.uploading != null) || !!data?.stories.some((s) => ['writing', 'queued', 'producing'].includes(s.status));
   useEffect(() => {
     load();
     const t = setInterval(load, active ? 4000 : 30000);
@@ -97,6 +101,7 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
 
   if (!data) return error ? <ErrorNote text={error} /> : <p className="text-st-mute text-sm flex items-center gap-2"><Spinner /> Loading…</p>;
   const st = data.settings;
+  const canUpload = !!data.driveStatus?.connected && !!st.drive?.folder;
   const hasToday = data.stories.some((s) => s.day === data.today);
 
   return (
@@ -113,9 +118,14 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
           <div className="flex gap-2 shrink-0">
             {!hasToday && <button disabled={busy || !!data.writing} onClick={() => act('/api/stories/generate', { day: data.today })} className={btn}><Sparkles size={15} aria-hidden /> Write today&apos;s story now</button>}
             <button onClick={() => setShowSettings((v) => !v)} className={btnGhost} aria-expanded={showSettings}><Settings2 size={15} aria-hidden /> Schedule</button>
+            {data.driveStatus && <button onClick={() => setShowDrive((v) => !v)} className={btnGhost} aria-expanded={showDrive}>
+              <UploadCloud size={15} aria-hidden /> Google Drive <span className={`h-2 w-2 rounded-full ${canUpload && st.drive?.enabled ? 'bg-emerald-500' : 'bg-st-line'}`} aria-hidden />
+              <span className="sr-only">{canUpload && st.drive?.enabled ? '(on)' : '(off)'}</span>
+            </button>}
           </div>
         </div>
         {showSettings && <ScheduleForm settings={st} busy={busy} onSave={(v) => act('/api/stories/settings', v)} />}
+        {showDrive && data.driveStatus && <DriveForm key={st.drive?.folder ?? ''} settings={st} status={data.driveStatus} busy={busy} onAct={(body) => act('/api/stories/drive', body)} />}
       </section>
 
       <ErrorNote text={error} />
@@ -132,10 +142,44 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
       </div>
 
       {tab === 'voices' ? (
-        <VoicePanel voices={data.voices} busy={busy} onSave={(voices) => act('/api/stories/voices', { voices })} />
+        <VoicePanel voices={data.voices} busy={busy} onSave={(voices) => act('/api/stories/voices', { voices })}
+          getPreview={(key, voice) => call<{ url: string }>('/api/stories/preview', { key, voice }).then((r) => r.url)} />
       ) : data.stories.length === 0 ? (
         <p className="text-sm text-st-mute">No stories yet. The first one is written at {hm(st.scriptAt)}, or press <b>Write today&apos;s story now</b>.</p>
-      ) : data.stories.map((s, i) => <StoryCard key={s.day} s={s} open={i === 0} busy={busy} bridge={bridge} onAct={act} onVoices={() => setTab('voices')} />)}
+      ) : data.stories.map((s, i) => <StoryCard key={s.day} s={s} open={i === 0} busy={busy} bridge={bridge} canUpload={canUpload} onAct={act} onVoices={() => setTab('voices')} />)}
+    </div>
+  );
+}
+
+const soon = (ms: number) => (ms <= Date.now() + 90000 ? 'in a moment' : `at ${when(ms)}`);
+
+// Finished videos go to <the folder>/<date>/ in Google Drive. The bridge uploads (drive.mjs); the Google
+// sign-in happens on Google's own page.
+function DriveForm({ settings, status, busy, onAct }: { settings: Settings; status: DriveStatus; busy: boolean; onAct: (body: object) => Promise<void> }) {
+  const folder = settings.drive?.folder ?? '';
+  const saved = folder ? `https://drive.google.com/drive/folders/${folder}` : '';
+  const [link, setLink] = useState(saved);
+  const [on, setOn] = useState(settings.drive?.enabled ?? true);
+  return (
+    <div className="mt-4 pt-4 border-t border-st-line space-y-3">
+      <div className="flex flex-wrap items-center gap-3 text-sm">
+        {status.connected ? <span className="inline-flex items-center gap-1.5 text-emerald-700"><Check size={15} aria-hidden /> Google Drive is connected</span>
+          : status.connecting ? <>
+            <span role="status" className="inline-flex items-center gap-2 text-st-mute"><Spinner /> Waiting for you to allow it on Google&apos;s page{status.url && <> (<a href={status.url} target="_blank" rel="noreferrer" className="text-18-orange hover:underline">open the page</a>)</>}</span>
+            <button disabled={busy} onClick={() => onAct({ op: 'cancel' })} className="text-xs text-st-mute hover:underline">Cancel</button>
+          </> : <span className="text-st-mute">Sign in once with the Google account that owns the folder.</span>}
+        {!status.connecting && <button disabled={busy} onClick={() => onAct({ op: 'connect' })} className={status.connected ? 'text-xs text-st-mute hover:underline' : btn}>{status.connected ? 'Connect a different account' : 'Connect Google Drive'}</button>}
+      </div>
+      {status.message && <ErrorNote text={status.message} />}
+      <div>
+        <label className={label} htmlFor="story-drive">Google Drive folder link</label>
+        <input id="story-drive" value={link} onChange={(e) => setLink(e.target.value)} placeholder="https://drive.google.com/drive/folders/…" className={field} />
+      </div>
+      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={on} onChange={(e) => setOn(e.target.checked)} className="accent-[#F26B21] h-4 w-4" /> Upload every final video by itself when it is ready</label>
+      <div className="flex flex-wrap items-center gap-3">
+        <button disabled={busy || !status.connected || (!link.trim() && !folder)} onClick={() => onAct({ op: 'save', link, enabled: on && !!link.trim() })} className={btnGhost}><Check size={15} aria-hidden /> Save folder</button>
+        <p className="text-xs text-st-mute">Each video goes into its own folder named by date, for example <b>2026-12-23</b>. Finished videos that are not there yet are uploaded too.</p>
+      </div>
     </div>
   );
 }
@@ -148,12 +192,12 @@ function ScheduleForm({ settings, busy, onSave }: { settings: Settings; busy: bo
       <div><span className={label}>Script written at</span><input type="time" value={v.scriptAt} onChange={(e) => setV({ ...v, scriptAt: e.target.value })} className={`${field} w-32`} /></div>
       <div><span className={label}>Video ready by</span><input type="time" value={v.dueAt} onChange={(e) => setV({ ...v, dueAt: e.target.value })} className={`${field} w-32`} /></div>
       <button disabled={busy} onClick={() => onSave(v)} className={btnGhost}><Check size={15} aria-hidden /> Save schedule</button>
-      <p className="w-full text-xs text-st-mute">The editor on this PC keeps the clock, so it has to be running. If it was off at that time, the story is written as soon as it starts.</p>
+      <p className="w-full text-xs text-st-mute">The editor on this PC keeps the clock, so it has to be running. If it was off at that time, the story is written as soon as it starts. Anything that fails is tried again by itself.</p>
     </div>
   );
 }
 
-function StoryCard({ s, open, busy, bridge, onAct, onVoices }: { s: Story; open: boolean; busy: boolean; bridge: ReturnType<typeof useBridge>; onAct: (path: string, body: object) => Promise<void>; onVoices: () => void }) {
+function StoryCard({ s, open, busy, bridge, canUpload, onAct, onVoices }: { canUpload: boolean; s: Story; open: boolean; busy: boolean; bridge: ReturnType<typeof useBridge>; onAct: (path: string, body: object) => Promise<void>; onVoices: () => void }) {
   const names = Object.fromEntries((s.characters ?? []).map((c) => [c.key, c]));
   const missing = s.missing ?? [];
   // Every voice set but held back from the video: say so, rather than "Needs voices".
@@ -168,6 +212,7 @@ function StoryCard({ s, open, busy, bridge, onAct, onVoices }: { s: Story; open:
           <span className="rounded-full px-2 py-0.5 bg-st-surface text-st-ink tabular-nums">Scheduled for {when(s.scheduledFor)}</span>
           {s.handMade && <span className="rounded-full px-2 py-0.5 bg-st-surface text-st-mute">Made by hand</span>}
           {s.calendarEntryId && <span className="rounded-full px-2 py-0.5 bg-st-surface text-st-mute inline-flex items-center gap-1"><CalendarCheck size={12} aria-hidden /> In Content Calendar</span>}
+          {s.inDrive && s.drive?.link && <a href={s.drive.link} target="_blank" rel="noreferrer" className="rounded-full px-2 py-0.5 bg-emerald-50 text-emerald-700 inline-flex items-center gap-1 hover:underline"><UploadCloud size={12} aria-hidden /> In Google Drive</a>}
         </div>
         {s.title ? (
           <h3 className="mt-2 text-lg font-semibold text-st-ink">{s.title}{s.titleEn && <span className="text-st-mute font-normal"> · {s.titleEn}</span>}</h3>
@@ -210,12 +255,12 @@ function StoryCard({ s, open, busy, bridge, onAct, onVoices }: { s: Story; open:
         </section>
       )}
 
-      <VideoPart s={s} busy={busy} bridge={bridge} onAct={onAct} />
+      <VideoPart s={s} busy={busy} bridge={bridge} canUpload={canUpload} onAct={onAct} />
     </article>
   );
 }
 
-function VideoPart({ s, busy, bridge, onAct }: { s: Story; busy: boolean; bridge: ReturnType<typeof useBridge>; onAct: (path: string, body: object) => Promise<void> }) {
+function VideoPart({ s, busy, bridge, canUpload, onAct }: { canUpload: boolean; s: Story; busy: boolean; bridge: ReturnType<typeof useBridge>; onAct: (path: string, body: object) => Promise<void> }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => { if (s.status !== 'producing') return; const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, [s.status]);
 
@@ -227,8 +272,11 @@ function VideoPart({ s, busy, bridge, onAct }: { s: Story; busy: boolean; bridge
           <div className="flex gap-2">
             <button disabled={busy} onClick={() => onAct('/api/stories/open', { day: s.day })} className={btnGhost}><Play size={15} aria-hidden /> Preview on this PC</button>
             <a href={bridge.fileUrl(s.id, s.video, true)} className={btnGhost}><ExternalLink size={15} aria-hidden /> Download</a>
+            {s.status === 'ready' && canUpload && !s.inDrive && s.uploading == null && <button disabled={busy} onClick={() => onAct('/api/stories/upload', { day: s.day })} className={btnGhost}><UploadCloud size={15} aria-hidden /> Upload to Drive</button>}
           </div>
         </div>
+        {s.uploading != null && <p role="status" className="mb-3 text-sm text-st-mute flex items-center gap-2"><Spinner /> Uploading to Google Drive: <b className="text-st-ink tabular-nums">{s.uploading}%</b></p>}
+        {s.uploading == null && !s.inDrive && canUpload && s.drive?.status === 'failed' && <p role="alert" className="mb-3 text-sm text-red-700">Not uploaded to Google Drive yet: {s.drive.error}{s.drive.nextAt ? ` Trying again ${soon(s.drive.nextAt)}.` : ''}</p>}
         <video controls preload="metadata" src={bridge.fileUrl(s.id, s.video)} poster={s.poster ? bridge.fileUrl(s.id, s.poster) : undefined}
           className="w-full max-h-[480px] rounded-lg bg-black" />
       </section>
@@ -259,7 +307,8 @@ function VideoPart({ s, busy, bridge, onAct }: { s: Story; busy: boolean; bridge
     return (
       <section className="border-t border-st-line px-5 py-4">
         <ErrorNote text={`${s.failedAt === 'script' ? 'The script could not be written' : 'The video could not be made'}: ${s.error || 'unknown reason'}`} />
-        <button disabled={busy} onClick={() => onAct('/api/stories/retry', { day: s.day })} className={`${btnGhost} mt-3`}><RefreshCw size={15} aria-hidden /> Try again</button>
+        {s.nextRetryAt != null && !s.userStopped && <p className="mt-2 text-sm text-st-mute">Trying again by itself {soon(s.nextRetryAt)}{s.away ? ', and straight away once Claude is signed in in the Video Editor' : ''}. You don&apos;t need to do anything here.</p>}
+        <button disabled={busy} onClick={() => onAct('/api/stories/retry', { day: s.day })} className={`${btnGhost} mt-3`}><RefreshCw size={15} aria-hidden /> Try again{s.nextRetryAt != null && !s.userStopped ? ' now' : ''}</button>
       </section>
     );
   }
@@ -275,7 +324,45 @@ function VideoPart({ s, busy, bridge, onAct }: { s: Story; busy: boolean; bridge
 
 // One list of every character the stories have used, with its ElevenLabs voice. A voice set here is used
 // in every story from then on, including future ones that bring the same character back.
-function VoicePanel({ voices, busy, onSave }: { voices: Voice[]; busy: boolean; onSave: (v: Record<string, string>) => void }) {
+// Plays the sample ElevenLabs keeps for a voice, one at a time (free: nothing is generated).
+function useVoicePreview(getUrl: (key: string, voice: string) => Promise<string>) {
+  const [on, setOn] = useState<{ key: string; loading: boolean } | null>(null);
+  const [error, setError] = useState<{ key: string; text: string } | null>(null);
+  const audio = useRef<HTMLAudioElement | null>(null);
+  const turn = useRef(0); // a newer click makes an older, still loading one give up
+  const stop = useCallback(() => {
+    turn.current++;
+    audio.current?.pause();
+    audio.current = null;
+    setOn(null);
+  }, []);
+  useEffect(() => () => { turn.current++; audio.current?.pause(); }, []);
+  async function toggle(key: string, voice: string) {
+    const same = on?.key === key;
+    stop();
+    setError(null);
+    if (same) return;
+    const mine = turn.current;
+    setOn({ key, loading: true });
+    try {
+      const url = await getUrl(key, voice);
+      if (mine !== turn.current) return;
+      const a = new Audio(url);
+      audio.current = a;
+      a.onended = () => { if (mine === turn.current) stop(); };
+      await a.play();
+      if (mine === turn.current) setOn({ key, loading: false });
+    } catch (e) {
+      if (mine !== turn.current) return;
+      stop();
+      setError({ key, text: errorText(e) });
+    }
+  }
+  return { on, error, toggle };
+}
+
+function VoicePanel({ voices, busy, onSave, getPreview }: { voices: Voice[]; busy: boolean; onSave: (v: Record<string, string>) => void; getPreview: (key: string, voice: string) => Promise<string> }) {
+  const preview = useVoicePreview(getPreview);
   const [edit, setEdit] = useState<Record<string, string>>({});
   const value = (v: Voice) => edit[v.key] ?? v.voice ?? '';
   const changed = voices.some((v) => !v.fixed && edit[v.key] !== undefined && edit[v.key].trim() !== (v.voice ?? ''));
@@ -300,12 +387,20 @@ function VoicePanel({ voices, busy, onSave }: { voices: Voice[]; busy: boolean; 
                 {v.usedIn.length > 0 && ` · in ${v.usedIn.length} stor${v.usedIn.length > 1 ? 'ies' : 'y'}`}
               </p>
             </div>
+            <div className="flex items-center gap-2">
             {v.fixed ? (
-              <p className="text-sm text-st-mute flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg bg-st-surface"><Lock size={13} aria-hidden /> {v.voice}</p>
+              <p className="flex-1 min-w-0 text-sm text-st-mute flex items-center gap-1.5 min-h-[40px] px-3 rounded-lg bg-st-surface"><Lock size={13} aria-hidden /> {v.voice}</p>
             ) : (
               <input value={value(v)} disabled={busy} onChange={(e) => setEdit({ ...edit, [v.key]: e.target.value })}
-                placeholder="ElevenLabs voice name" aria-label={`ElevenLabs voice for ${v.name}`} className={`${field} ${!value(v).trim() ? 'border-amber-300' : ''}`} />
+                placeholder="ElevenLabs voice name" aria-label={`ElevenLabs voice for ${v.name}`} className={`${field} flex-1 min-w-0 ${!value(v).trim() ? 'border-amber-300' : ''}`} />
             )}
+              <button type="button" disabled={!value(v).trim()} onClick={() => preview.toggle(v.key, value(v).trim())}
+                aria-label={preview.on?.key === v.key ? `Stop ${v.name}'s voice` : `Play ${v.name}'s voice`} title={preview.on?.key === v.key ? 'Stop' : 'Play a sample of this voice'}
+                className={`shrink-0 h-9 w-9 rounded-full border flex items-center justify-center transition disabled:opacity-40 ${preview.on?.key === v.key ? 'border-18-orange bg-18-orange text-white' : 'border-st-line text-st-ink hover:border-18-orange hover:text-18-orange'}`}>
+                {preview.on?.key !== v.key ? <Play size={14} aria-hidden /> : preview.on.loading ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Square size={12} fill="currentColor" aria-hidden />}
+              </button>
+            </div>
+            {preview.error?.key === v.key && <p role="alert" className="sm:col-start-2 text-xs text-red-600">{preview.error.text}</p>}
           </div>
         ))}
       </div>

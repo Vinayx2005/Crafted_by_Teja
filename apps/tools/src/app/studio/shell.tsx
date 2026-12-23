@@ -5,9 +5,9 @@
 // locks; this only shows the right screen.
 
 import Link from 'next/link';
-import { usePathname, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { BookOpen, CalendarDays, Check, ChevronDown, Clapperboard, FolderOpen, Home, LogOut, Palette, Search, Sparkles } from 'lucide-react';
+import { ArrowLeft, BookOpen, CalendarDays, Check, ChevronDown, Clapperboard, FolderOpen, Home, LogOut, Palette, Search, Sparkles } from 'lucide-react';
 import { api, configured, errorText, supabase } from '@/lib/studio/client';
 import { btn, btnGhost, card, ErrorNote, field, label, menuItem, Popover, Spinner } from './ui';
 
@@ -128,6 +128,19 @@ function Frame({ email, orgs, children }: { email: string; orgs: Org[]; children
   const org = orgs.find((o) => o.id === (current ?? target)?.organisation_id) ?? orgs[0];
   const href = (key: string) => (key === 'home' ? '/studio' : target ? `/studio/${target.id}?section=${key}` : '/studio');
 
+  // The Video Editor says when a project is open, so its back button can close it first.
+  const router = useRouter();
+  const [videoProject, setVideoProject] = useState(false);
+  useEffect(() => {
+    const on = (e: Event) => setVideoProject(!!(e as CustomEvent<boolean>).detail);
+    window.addEventListener('studio-video-project', on);
+    return () => window.removeEventListener('studio-video-project', on);
+  }, []);
+  const videoBack = () => {
+    if (videoProject) window.dispatchEvent(new Event('studio-video-home'));
+    else router.push('/studio');
+  };
+
   const sectionLabel = section === 'home' ? '' : section === 'create' ? 'Create' : NAV.find((n) => n.key === section)?.label ?? '';
 
   return (
@@ -165,12 +178,22 @@ function Frame({ email, orgs, children }: { email: string; orgs: Org[]; children
               </div>
             )}
           </Popover>
-          {sectionLabel && (
+          {section === 'video' ? (
+            <>
+              <span className="hidden sm:block text-st-line" aria-hidden>/</span>
+              {/* Closes the open project (back to the projects); with none open it goes back to Home. */}
+              <button type="button" onClick={videoBack} aria-current="page" title={videoProject ? 'Back to the projects' : 'Back to Home'}
+                className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-18-orange px-2.5 py-1 text-sm font-medium text-white shadow-sm hover:brightness-95 transition">
+                <ArrowLeft size={14} className="shrink-0" aria-hidden /> {sectionLabel}
+              </button>
+              {/* The timeline's notices ("Change saved. Undo") show here, so the timeline never moves when one
+                  appears or goes (video-editor.tsx portals into it). */}
+              <span id="video-editor-notice" className="ml-1 inline-flex min-w-0 items-center" />
+            </>
+          ) : sectionLabel && (
             <>
               <span className="hidden sm:block text-st-line" aria-hidden>/</span>
               <Link href={href(section === 'create' ? 'library' : section)}
-                // Video Editor: clicking it on the same page closes the open project and shows the projects.
-                onClick={section === 'video' ? () => window.dispatchEvent(new Event('studio-video-home')) : undefined}
                 className="hidden sm:block text-sm font-medium text-18-orange rounded-lg px-2 py-2 hover:bg-18-orange/10 truncate">
                 {sectionLabel}
               </Link>
