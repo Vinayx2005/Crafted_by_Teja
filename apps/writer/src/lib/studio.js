@@ -719,8 +719,9 @@ function projectView() {
 
         <!-- every panel starts closed except Chapters & pages (re-rendered on each visit) -->
         <details class="panel">
-          <summary>Cover page</summary>
+          <summary>Front cover</summary>
           <div class="pb">
+            ${coverChoice('cover')}
             <div class="field"><span class="lbl">Title</span>
               <input class="in" id="bookTitle" value="${esc(project.title)}" aria-label="Book title" maxlength="200"></div>
             <div class="field"><span class="lbl">Tagline</span>
@@ -747,9 +748,12 @@ function projectView() {
         <details class="panel">
           <summary>Back cover</summary>
           <div class="pb">
-            <div class="field"><span class="lbl">Summary</span>
-              <div class="tag-ed back-ed"><div id="bookBack" aria-label="Back cover summary"></div></div></div>
-            <span style="font-size:12px;color:var(--muted)">The author name from the cover is shown at the bottom.</span>
+            ${coverChoice('back')}
+            <div class="pb-write" data-write="back">
+              <div class="field"><span class="lbl">Summary</span>
+                <div class="tag-ed back-ed"><div id="bookBack" aria-label="Back cover summary"></div></div></div>
+              <span style="font-size:12px;color:var(--muted)">The author name from the front cover is shown at the bottom. Long text is made smaller to fit the page.</span>
+            </div>
           </div>
         </details>
 
@@ -822,6 +826,7 @@ function projectView() {
     s.backHtml = backQuill.getText().trim() ? backQuill.getSemanticHTML().replace(/&nbsp;/g, ' ') : '';
     saveProject(); refreshSoon();
   });
+  wireCover('cover'); wireCover('back');
   $('#bookAuthor').oninput = e => { s.author = e.target.value.trim(); saveProject(); refreshSoon(); };
   $('#bookStatus').onchange = e => { project.status = e.target.value; saveProject(); renderPublish(); };
   renderPublish();
@@ -842,6 +847,48 @@ function projectView() {
   renderNames();
   renderTrash();
   mountPreview();
+}
+
+// ---------- covers: write the text, or upload an image that fills the page ----------
+// settings: coverMode / backMode = 'write' | 'image', coverImg / backImg = data URL.
+// Switching back to Write keeps the image, so nothing is lost by trying both.
+const coverChoice = side => `
+  <div class="pv-mode cov-mode" role="group" aria-label="${side === 'cover' ? 'Front' : 'Back'} cover">
+    <button type="button" data-cov="write">Write</button><button type="button" data-cov="image">Upload image</button>
+  </div>
+  <div class="cov-box" data-covbox="${side}"></div>`;
+function wireCover(side) {
+  const s = project.settings, box = view.querySelector(`[data-covbox="${side}"]`), modes = box.previousElementSibling;
+  const changed = () => { draw(); saveProject(); refreshSoon(); };
+  const upload = async () => {
+    const img = await readImage(1588, false);
+    if (img && project?.settings === s) { s[side + 'Img'] = img; changed(); }
+  };
+  const draw = () => {
+    const image = s[side + 'Mode'] === 'image', img = s[side + 'Img'];
+    modes.querySelectorAll('[data-cov]').forEach(b => {
+      const on = (b.dataset.cov === 'image') === image;
+      b.classList.toggle('on', on); b.setAttribute('aria-pressed', String(on));
+    });
+    const write = view.querySelector(`[data-write="${side}"]`);
+    if (write) write.hidden = image;
+    box.hidden = !image;
+    box.innerHTML = `
+      ${img ? `<img src="${esc(img)}" alt="${side === 'cover' ? 'Front' : 'Back'} cover image">` : ''}
+      <div class="cov-side">
+        <div class="row"><button type="button" class="btn sm" data-up>${img ? 'Replace image' : 'Choose image'}</button>${img ? '<button type="button" class="btn sm" data-rm>Remove</button>' : ''}</div>
+        <span>The image replaces the written cover. Any size works: it is zoomed to fill the whole page, so a shape other than A5 (e.g. 1118 × 1588 px) loses a little at the edges.${side === 'cover' ? ' The title and author below still name the book.' : ''}</span>
+      </div>`;
+    box.querySelector('[data-up]').onclick = upload;
+    const rm = box.querySelector('[data-rm]');
+    if (rm) rm.onclick = () => { delete s[side + 'Img']; changed(); };
+  };
+  modes.querySelectorAll('[data-cov]').forEach(b => b.onclick = () => {
+    if ((s[side + 'Mode'] || 'write') === b.dataset.cov) return;
+    s[side + 'Mode'] = b.dataset.cov;
+    changed();
+  });
+  draw();
 }
 
 function renderChapterList() {
@@ -1085,6 +1132,12 @@ export async function shareLink(title, url) {
 
 // Saves a snapshot of the book exactly as the preview shows it (translated
 // text included), so later draft edits don't change what readers see.
+// cover images that are not in use stay out of the public copy
+function publishSettings() {
+  const s = bookSettings();
+  for (const side of ['cover', 'back']) if (s[side + 'Mode'] !== 'image') delete s[side + 'Img'];
+  return s;
+}
 async function publish(btn) {
   btn.disabled = true;
   const label = btn.textContent; btn.textContent = 'Publishing…';
@@ -1092,7 +1145,7 @@ async function publish(btn) {
     await flushAll();
     await refresh();
     const book = {
-      settings: bookSettings(),
+      settings: publishSettings(),
       tagline: bookTagline(),
       chapters: lastFlow.map(c => ({ id: c.id, kind: c.kind, title: c.title, html: c.html })),
     };
@@ -1185,23 +1238,34 @@ function keepPastedFormatting(quill) {
 
 // Inserted images are downscaled so a chapter row stays small enough to save quickly.
 // ponytail: images live inline in the chapter (base64); move to Supabase Storage if books get image-heavy.
-function pickImage(quill) {
-  const input = document.createElement('input');
-  input.type = 'file'; input.accept = 'image/*';
-  input.onchange = async () => {
-    const file = input.files[0]; if (!file) return;
-    const bmp = await createImageBitmap(file).catch(() => null);
-    if (!bmp) return notify('That image could not be read');
-    const k = Math.min(1, 1400 / Math.max(bmp.width, bmp.height));
-    const c = document.createElement('canvas');
-    c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
-    c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
-    const url = file.type === 'image/png' && file.size < 400_000 ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.85);
-    const at = (quill.getSelection(true) || { index: quill.getLength() }).index;
-    quill.insertEmbed(at, 'image', url, 'user');
-    quill.setSelection(at + 1, 0, 'silent');
-  };
-  input.click();
+async function pickImage(quill) {
+  const url = await readImage(1400);
+  if (!url) return;
+  const at = (quill.getSelection(true) || { index: quill.getLength() }).index;
+  quill.insertEmbed(at, 'image', url, 'user');
+  quill.setSelection(at + 1, 0, 'silent');
+}
+// Ask for an image file → data URL no larger than `max` px a side, or null.
+// keepPng: small PNGs stay PNG (transparency); otherwise JPEG on white.
+function readImage(max, keepPng = true) {
+  return new Promise(done => {
+    const input = document.createElement('input');
+    input.type = 'file'; input.accept = 'image/*';
+    input.oncancel = () => done(null);
+    input.onchange = async () => {
+      const file = input.files[0]; if (!file) return done(null);
+      const bmp = await createImageBitmap(file).catch(() => null);
+      if (!bmp) { notify('That image could not be read'); return done(null); }
+      const k = Math.min(1, max / Math.max(bmp.width, bmp.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(bmp.width * k); c.height = Math.round(bmp.height * k);
+      const png = keepPng && file.type === 'image/png' && file.size < 400_000, g = c.getContext('2d');
+      if (!png) { g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); }
+      g.drawImage(bmp, 0, 0, c.width, c.height);
+      done(png ? c.toDataURL('image/png') : c.toDataURL('image/jpeg', 0.85));
+    };
+    input.click();
+  });
 }
 
 // Font size box in the editor toolbar: type any size (pt) or pick a common

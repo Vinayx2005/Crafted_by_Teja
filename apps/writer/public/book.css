@@ -48,7 +48,13 @@
 .bp-cover h1 { margin: 0 0 18px; font-size: 2.6em; line-height: 1.15; font-weight: 600; }
 .bp-tag { order: 2; margin-top: 18px; font-size: 1.05em; opacity: .75; }
 .bp-tag p { margin: 0; text-align: center !important; }
-.bp-back { position: absolute; left: 60px; right: 60px; top: 90px; bottom: 170px; overflow: hidden; display: flex; flex-direction: column; justify-content: center; text-align: justify; }
+/* uploaded cover: zoomed to fill the page edge to edge, whatever its shape */
+.bp-coverimg { position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; object-fit: cover; display: block; }
+/* .bp-fit is shrunk by the paginator (zoom) when the text is taller than the
+   page; the auto margins centre short text without ever cutting off its top */
+.bp-back { position: absolute; left: 60px; right: 60px; top: 60px; bottom: 120px; overflow: hidden; display: flex; flex-direction: column; text-align: justify; }
+.bp-fit { flex: none; margin: auto 0; display: flex; flex-direction: column; }
+.bp-back + .bp-author { bottom: 70px; }
 .bp-back p { margin: 0 0 var(--ps); }
 .bp-back h1, .bp-back h2, .bp-back h3 { text-align: center; margin: 0 0 .6em; line-height: 1.25; }
 .bp-author { position: absolute; left: 60px; right: 60px; bottom: 120px; text-align: center; font-size: 1.15em; letter-spacing: .08em; font-variant: small-caps; }

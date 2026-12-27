@@ -250,6 +250,12 @@
   .pv-mode button + button { border-left: 1px solid var(--border); }
   .pv-mode button.on { background: var(--panel2); color: var(--text); }
   .pv-mode button:hover:not(.on) { color: var(--text); }
+  .cov-mode { margin-left: 0; align-self: flex-start; }
+  .cov-box { display: flex; gap: 12px; align-items: flex-start; }
+  .cov-box > img { width: 84px; aspect-ratio: 148 / 210; object-fit: cover; border-radius: 4px; border: 1px solid var(--border); flex: none; }
+  .cov-side { display: flex; flex-direction: column; gap: 8px; font-size: 12px; color: var(--muted); }
+  .pb-write { display: flex; flex-direction: column; gap: 10px; }
+  .cov-box[hidden], .pb-write[hidden] { display: none; }
   .stage .page .bp-inner { box-shadow: inset 0 0 30px rgba(0,0,0,.05); }
   .pv-nav { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 8px; font-size: 12px; color: var(--muted); flex-wrap: wrap; }
   .pv-nav .sel { padding: 4px 8px; font-size: 12px; max-width: 220px; }

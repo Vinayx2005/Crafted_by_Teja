@@ -107,6 +107,22 @@ async function imagesReady(chapters) {
   await Promise.all([...srcs].map(src => { const i = new Image(); i.src = src; return i.decode().catch(() => {}); }));
 }
 
+// An uploaded cover (front: coverMode/coverImg, back: backMode/backImg) fills the
+// whole page in place of the written one. Until an image is picked the written one shows.
+const coverImg = (s, side) => (s[side + 'Mode'] === 'image' && s[side + 'Img'] ? `<img class="bp-coverimg" src="${esc(s[side + 'Img'])}" alt="">` : '');
+
+// Back cover text, shrunk just enough to fit when it is longer than the page.
+function backCover(s) {
+  const wrap = zoom => `<div class="bp-back"><div class="bp-fit"${zoom < 1 ? ` style="zoom:${zoom}"` : ''}>${s.backHtml || ''}</div></div>`;
+  let zoom = 1;
+  for (; zoom > 0.4; zoom = +(zoom - 0.02).toFixed(2)) {
+    host.innerHTML = `<div class="bp-inner">${wrap(zoom)}</div>`;
+    if (!over(host.querySelector('.bp-back'))) break;
+  }
+  host.innerHTML = '';
+  return `${wrap(zoom)}${s.author ? `<div class="bp-author">${esc(s.author)}</div>` : ''}`;
+}
+
 let host;
 // chapters: [{ id, kind, title, html }] in reading order (html already translated if needed).
 // → { pages: [{ kind, first, chapter, html }], starts: { chapterId: pageIndex } }
@@ -122,7 +138,7 @@ export async function paginate(title, tagline, chapters, s, opts = {}) {
     document.body.append(host);
   }
   applyVars(host, s);
-  const pages = ms ? [] : [{ kind: 'title', html: `<div class="bp-cover"><h1>${esc(title)}</h1>${tagline ? `<div class="bp-tag">${tagline}</div>` : ''}</div>${s.author ? `<div class="bp-author">${esc(s.author)}</div>` : ''}` }];
+  const pages = ms ? [] : [{ kind: 'title', html: coverImg(s, 'cover') || `<div class="bp-cover"><h1>${esc(title)}</h1>${tagline ? `<div class="bp-tag">${tagline}</div>` : ''}</div>${s.author ? `<div class="bp-author">${esc(s.author)}</div>` : ''}` }];
   const starts = {};
   const newBody = () => {
     host.innerHTML = `<div class="bp-inner${ms ? ' ms measure' : ''}"><div class="bp-body"></div></div>`;
@@ -152,7 +168,7 @@ export async function paginate(title, tagline, chapters, s, opts = {}) {
   // Back cover. It must land on a left-hand page on its own (an even page
   // count), so pad with an empty page first when needed — as printed books do.
   if (pages.length % 2 === 0) pages.push({ kind: 'blank', html: '' });
-  pages.push({ kind: 'back', html: `<div class="bp-back">${s.backHtml || ''}</div>${s.author ? `<div class="bp-author">${esc(s.author)}</div>` : ''}` });
+  pages.push({ kind: 'back', html: coverImg(s, 'back') || backCover(s) });
   return { pages, starts };
 }
 
