@@ -223,6 +223,24 @@ export class BookView {
       if (sum > 0) this.next(); else this.prev();
       sum = 0; until = now + 450;
     }, { passive: false });
+    // Tap turns pages on touch screens. PageFlip only sees a tap held for 250 ms
+    // or more (and swallows the click), so quick taps are handled here; its own
+    // swipes and long presses stay as they are. Same zones as its mouse clicks:
+    // left half of a spread / left 40% of a single page = back, the rest = next.
+    let tap = null;
+    stage.addEventListener('touchstart', e => {
+      const t = e.touches[0];
+      tap = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, at: Date.now() } : null;
+    }, { passive: true });
+    stage.addEventListener('touchcancel', () => { tap = null; });
+    stage.addEventListener('touchend', e => {
+      const from = tap, t = e.changedTouches[0];
+      tap = null;
+      if (!from || !this.flip || Date.now() - from.at >= 250 || Math.hypot(t.clientX - from.x, t.clientY - from.y) > 15) return;
+      const r = stage.querySelector('.flipwrap').getBoundingClientRect();
+      const back = this.flip.getOrientation() === 'landscape' ? 0.5 : 0.4;
+      if (t.clientX < r.left + r.width * back) this.prev(); else this.next();
+    });
   }
   // Stop listening to resizes and remove the page-flip instance (it watches the window).
   destroy() { this.ro.disconnect(); this.flip?.destroy(); this.flip = null; this.pages = []; }

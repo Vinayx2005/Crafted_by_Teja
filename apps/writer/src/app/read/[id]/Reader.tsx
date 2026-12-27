@@ -24,7 +24,7 @@ export default function Reader({ id }: { id: string }) {
       </header>
       <section className="preview r-book" aria-label="Book">
         <div className="stage" id="stage" />
-        <p className="r-hint" id="rHint" aria-hidden="true">Swipe or tap the page edge to turn</p>
+        <p className="r-hint" id="rHint" aria-hidden="true">Tap or swipe to turn the page</p>
         <nav className="pv-nav" aria-label="Pages">
           <button className="btn sm" id="pvPrev" aria-label="Previous page">‹ Prev</button>
           <select className="sel" id="pvJump" aria-label="Go to" />
