@@ -3,13 +3,13 @@ import { PageFlip } from 'page-flip';
 
 export const FONTS = [
   'Times New Roman', 'Georgia', 'EB Garamond', 'Libre Baskerville', 'Lora', 'Merriweather',
-  'Crimson Text', 'Palatino Linotype', 'Noto Serif', 'Arial', 'Verdana', 'Courier New',
+  'Crimson Text', 'Palatino Linotype', 'Noto Serif', 'Tiro Telugu', 'Arial', 'Verdana', 'Courier New',
 ];
 // Fallbacks so translated text in Indian scripts still renders in a book face.
 // Google serves these by unicode-range, so only scripts actually used download.
 const INDIC = '"Noto Serif Telugu", "Noto Serif Devanagari", "Noto Serif Tamil", "Noto Serif Kannada", "Noto Serif Malayalam", "Noto Serif Bengali", "Noto Serif Gujarati", "Noto Sans Gurmukhi", "Noto Serif Oriya", "Noto Nastaliq Urdu", "Nirmala UI", serif';
 export const fontStack = f => `"${f}", ${INDIC}`;
-export const FONT_CSS = 'https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;1,400&family=Merriweather:ital,wght@0,400;0,700;1,400&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=Noto+Serif:ital,wght@0,400;0,700;1,400&family=Noto+Serif+Telugu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600&family=Noto+Serif+Tamil:wght@400;600&family=Noto+Serif+Kannada:wght@400;600&family=Noto+Serif+Malayalam:wght@400;600&family=Noto+Serif+Bengali:wght@400;600&family=Noto+Serif+Gujarati:wght@400;600&family=Noto+Sans+Gurmukhi:wght@400;600&family=Noto+Serif+Oriya:wght@400;600&display=swap';
+export const FONT_CSS = 'https://fonts.googleapis.com/css2?family=EB+Garamond:ital,wght@0,400;0,600;1,400&family=Libre+Baskerville:ital,wght@0,400;0,700;1,400&family=Lora:ital,wght@0,400;0,600;1,400&family=Merriweather:ital,wght@0,400;0,700;1,400&family=Crimson+Text:ital,wght@0,400;0,600;1,400&family=Noto+Serif:ital,wght@0,400;0,700;1,400&family=Tiro+Telugu:ital@0;1&family=Noto+Serif+Telugu:wght@400;600&family=Noto+Serif+Devanagari:wght@400;600&family=Noto+Serif+Tamil:wght@400;600&family=Noto+Serif+Kannada:wght@400;600&family=Noto+Serif+Malayalam:wght@400;600&family=Noto+Serif+Bengali:wght@400;600&family=Noto+Serif+Gujarati:wght@400;600&family=Noto+Sans+Gurmukhi:wght@400;600&family=Noto+Serif+Oriya:wght@400;600&display=swap';
 
 export const DEFAULTS = {
   font: 'Times New Roman', size: 11, lineHeight: 1.5, paraSpacing: 6,

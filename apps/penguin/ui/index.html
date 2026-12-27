@@ -363,7 +363,7 @@ es.onmessage = m => {
   else if (e.type === "noteadded") { if (!$("npanel").hidden && $("ndetail").hidden) loadNotes(); }
   else if (render[e.type]) { if (e.type === "user") $("live").textContent = ""; render[e.type](e); }
 };
-es.onerror = () => setState("offline");
+es.onerror = () => { setState("offline"); if (es.readyState === EventSource.CLOSED) setTimeout(() => location.reload(), 1000); };   // CLOSED = Penguin restarted and this page's token is old: load the new page
 
 function post(path, body) {
   return fetch(path, { method: "POST", headers: { "Content-Type": "application/json", "X-Penguin-Token": TOKEN }, body: JSON.stringify(body) });

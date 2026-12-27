@@ -52,12 +52,14 @@ export function GameHeader({
   rules,
   dialog,
   onOpen,
+  backHref = '/',
 }: {
   title: string;
   howToPlay: string[];
   rules: string[];
   dialog: RefObject<HTMLDialogElement>;
   onOpen?: () => void;
+  backHref?: string; // the tab this game is listed under
 }) {
   const [help, setHelp] = useState<Help>('all');
 
@@ -74,7 +76,7 @@ export function GameHeader({
 
   return (
     <>
-      <a href="/" className="text-xs text-white/50 hover:text-white">← All games</a>
+      <a href={backHref} className="text-xs text-white/50 hover:text-white">← All games</a>
       <h1 className="text-3xl md:text-5xl font-black tracking-tight mt-3 mb-2">{title}</h1>
       <div className="flex gap-2 mb-4">
         {(

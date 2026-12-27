@@ -24,7 +24,8 @@ idf.py -p COM3 flash
 `sdkconfig.defaults` already targets chip rev v1.x â€” IDF 6.1 refuses early-silicon chips otherwise.
 
 ## Run
-Double-click the **Penguin** icon on the Desktop (`launch.pyw`): it opens the Penguin app and the floating button together. If Penguin is already running (it also starts with Windows, button only) the icon just opens the app window, so there is never a second copy on the microphone.
+Double-click the **Penguin** icon on the Desktop (`launch.pyw`): it opens the Penguin app and the floating button together. If Penguin is already running the icon just opens the app window, so there is never a second copy on the microphone.
+`launch.pyw` stays in the background and starts Penguin again if it crashes or is killed (logged in `penguin.log`). To start it with Windows run `python launch.pyw --install` once (`--uninstall` undoes it).
 The app (`ui.py` + `ui/index.html`, served on 127.0.0.1 only) has the orb, live captions, the conversation, English, Notes, Apps (connections), **Settings** and Mute, and a box to type commands.
 Closing the app window leaves Penguin and the floating button running; quit from the button's right-click menu. Errors go to `penguin.log` when run without a console.
 **Settings -> Wake word "Penguin"** is an on/off switch (also in the button's right-click menu), remembered across restarts. Off = saying "Penguin" no longer wakes it; the button, the circle, typing, notes and every other voice feature work as before.

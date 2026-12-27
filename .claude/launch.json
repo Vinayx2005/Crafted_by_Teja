@@ -43,8 +43,9 @@
     {
       "name": "games",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["run", "dev", "--workspace", "apps/games"],
-      "port": 3006
+      "runtimeArgs": ["exec", "--workspace", "apps/games", "--", "next", "dev"],
+      "port": 3006,
+      "autoPort": true
     }
   ]
 }

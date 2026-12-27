@@ -23,12 +23,12 @@ export default function AuthorPage() {
           <div className="max-w-3xl mx-auto">
             <div className="flex justify-center gap-16 mb-16 border-y border-gray-200 py-8">
               <div className="text-center">
-                <p className="font-serif text-4xl font-bold mb-2">10+</p>
-                <p className="text-sm text-gray-500 uppercase tracking-widest">Stories</p>
+                <p className="font-serif text-4xl font-bold mb-2">2</p>
+                <p className="text-sm text-gray-500 uppercase tracking-widest">Books</p>
               </div>
               <div className="text-center">
-                <p className="font-serif text-4xl font-bold mb-2">9.5/10</p>
-                <p className="text-sm text-gray-500 uppercase tracking-widest">Rating</p>
+                <p className="font-serif text-4xl font-bold mb-2">10+</p>
+                <p className="text-sm text-gray-500 uppercase tracking-widest">Short Stories</p>
               </div>
             </div>
 

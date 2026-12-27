@@ -6,8 +6,9 @@
 // is added to the Content Calendar on its day, once.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { CalendarCheck, Check, UploadCloud, ExternalLink, Loader2, Lock, Play, RefreshCw, Settings2, Sparkles, Square } from 'lucide-react';
+import { CalendarCheck, Check, UploadCloud, ExternalLink, Loader2, Lock, ClipboardList, Pause, Play, Plus, RefreshCw, Search, Settings2, Sparkles, Square, X } from 'lucide-react';
 import { errorText, supabase } from '@/lib/studio/client';
+import { searchStories } from '@/lib/studio/story-search';
 import type { Page } from '@/lib/studio/shared';
 import { btn, btnGhost, card, ErrorNote, field, label, Spinner } from '../ui';
 import { Offline, useBridge } from './video-editor';
@@ -27,7 +28,8 @@ type Story = {
   inDrive?: boolean; uploading?: number | null; drive?: { status: 'done' | 'failed'; link?: string; error?: string; nextAt?: number };
 };
 type DriveStatus = { connected: boolean; connecting: boolean; url: string | null; message: string };
-type Settings = { enabled: boolean; scriptAt: string; dueAt: string; drive?: { enabled: boolean; folder: string } };
+type Instructions = { general: string; days: { date: string; text: string }[] };
+type Settings = { instructions?: Instructions; enabled: boolean; scriptAt: string; dueAt: string; drive?: { enabled: boolean; folder: string } };
 type List = { settings: Settings; today: string; writing: string | null; producing: string | null; stories: Story[]; voices: Voice[]; batch?: string[]; driveStatus?: DriveStatus };
 
 const STATUS: Record<Status, { text: string; cls: string }> = {
@@ -41,6 +43,9 @@ const STATUS: Record<Status, { text: string; cls: string }> = {
 };
 
 const when = (ms?: number) => (ms ? new Date(ms).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }) : '—');
+const dayOf = (ms: number) => { const d = new Date(ms); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+// A special story's folder is a name ("Christmas"), not a date.
+const isDay = (d: string) => /^\d{4}-\d{2}-\d{2}$/.test(d);
 const dayName = (d: string) => new Date(`${d}T12:00:00`).toLocaleDateString(undefined, { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' });
 const clock = (s: number) => (s >= 60 ? `${Math.floor(s / 60)} min ${Math.round(s % 60)} s` : `${Math.round(s)} s`);
 const hm = (t: string) => { const [h, m] = t.split(':').map(Number); return new Date(2000, 0, 1, h, m).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }); };
@@ -58,6 +63,8 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
   const [busy, setBusy] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
   const [showDrive, setShowDrive] = useState(false);
+  const [query, setQuery] = useState('');
+  const [showInstructions, setShowInstructions] = useState(false);
   const [tab, setTab] = useState<'scripts' | 'voices'>('scripts');
   const { call } = bridge;
 
@@ -78,7 +85,7 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
   useEffect(() => {
     for (const s of data?.stories ?? []) {
       if (s.status !== 'ready' || s.calendarEntryId || adding.current.has(s.day)) continue;
-      const sd = new Date(s.scheduledFor); const day = `${sd.getFullYear()}-${String(sd.getMonth() + 1).padStart(2, '0')}-${String(sd.getDate()).padStart(2, '0')}`;
+      const day = dayOf(s.scheduledFor);
       adding.current.add(s.day);
       (async () => {
         const notes = [s.moralEn && `Moral: ${s.moralEn}`, s.summaryEn, `Video: ${s.dir ?? ''}\\${(s.video ?? '').replace(/\//g, '\\')}`].filter(Boolean).join('\n\n');
@@ -99,9 +106,26 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
     setBusy(false);
   }
 
+  // A new date moves the story here and its entry in the Content Calendar.
+  async function reschedule(s: Story, scheduledFor: number) {
+    setBusy(true);
+    setError('');
+    try {
+      await call('/api/stories/schedule', { day: s.day, scheduledFor });
+      if (s.calendarEntryId) {
+        const { data: moved, error } = await supabase().from('studio_calendar').update({ day: dayOf(scheduledFor) }).eq('id', s.calendarEntryId).select('id');
+        if (error || !moved?.length) setError(`The date is saved, but "${s.titleEn || s.title}" could not be moved in the Content Calendar${error ? `: ${errorText(error)}` : ' (its entry was not found)'}.`);
+      }
+      await load();
+    } catch (e) { setError(errorText(e)); }
+    setBusy(false);
+  }
+
   if (!data) return error ? <ErrorNote text={error} /> : <p className="text-st-mute text-sm flex items-center gap-2"><Spinner /> Loading…</p>;
   const st = data.settings;
   const canUpload = !!data.driveStatus?.connected && !!st.drive?.folder;
+  const shown = searchStories(data.stories, query, (s) => ({ titles: [s.title, s.titleEn, isDay(s.day) ? '' : s.day], scheduledFor: s.scheduledFor })).sort((a, b) => b.scheduledFor - a.scheduledFor);
+  const hasInstructions = !!st.instructions && (!!st.instructions.general || st.instructions.days.length > 0);
   const hasToday = data.stories.some((s) => s.day === data.today);
 
   return (
@@ -111,20 +135,30 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
           <div className="min-w-0">
             <h2 className="font-semibold flex items-center gap-2"><Sparkles size={17} className="text-18-orange" aria-hidden /> A new moral story every day</h2>
             <p className="text-sm text-st-mute mt-1 leading-relaxed">
-              {st.enabled ? <>Every day at <b className="text-st-ink">{hm(st.scriptAt)}</b> a new 1-minute Telugu story is written (under 60 s). Chintu learns the lesson and Kaaki the crow guides him. </> : <>The daily story is <b className="text-st-ink">paused</b>. </>}
-              When every character in it has a voice in <b className="text-st-ink">Voice over</b>, the video is made, to be ready by <b className="text-st-ink">{hm(st.dueAt)}</b>, and added to the Content Calendar.
+              {st.enabled
+                ? <>Every day at <b className="text-st-ink">{hm(st.scriptAt)}</b> a new Telugu story of about 1 minute (up to 1:20) is written, following the script rules in your paper-animation skill. Chintu learns the lesson and Kaaki the crow talks it through with him. When every character in it has a voice in <b className="text-st-ink">Voice over</b>, the video is made, to be ready by <b className="text-st-ink">{hm(st.dueAt)}</b>, and added to the Content Calendar on the next free date.</>
+                : <><b className="text-st-ink">Paused.</b> No new story is written until you press Resume. Stories already here carry on, and their videos are still made.</>}
             </p>
           </div>
-          <div className="flex gap-2 shrink-0">
+          <div className="flex flex-wrap gap-2">
             {!hasToday && <button disabled={busy || !!data.writing} onClick={() => act('/api/stories/generate', { day: data.today })} className={btn}><Sparkles size={15} aria-hidden /> Write today&apos;s story now</button>}
+            <button disabled={busy} onClick={() => act('/api/stories/settings', { enabled: !st.enabled })} className={st.enabled ? btnGhost : btn}
+              title={st.enabled ? 'Stop writing a new story every day, until you resume' : 'Write a new story every day again'}>
+              {st.enabled ? <><Pause size={15} aria-hidden /> Pause</> : <><Play size={15} aria-hidden /> Resume</>}
+            </button>
             <button onClick={() => setShowSettings((v) => !v)} className={btnGhost} aria-expanded={showSettings}><Settings2 size={15} aria-hidden /> Schedule</button>
             {data.driveStatus && <button onClick={() => setShowDrive((v) => !v)} className={btnGhost} aria-expanded={showDrive}>
               <UploadCloud size={15} aria-hidden /> Google Drive <span className={`h-2 w-2 rounded-full ${canUpload && st.drive?.enabled ? 'bg-emerald-500' : 'bg-st-line'}`} aria-hidden />
               <span className="sr-only">{canUpload && st.drive?.enabled ? '(on)' : '(off)'}</span>
             </button>}
+            {st.instructions && <button onClick={() => setShowInstructions((v) => !v)} className={btnGhost} aria-expanded={showInstructions}>
+              <ClipboardList size={15} aria-hidden /> Instructions <span className={`h-2 w-2 rounded-full ${hasInstructions ? 'bg-emerald-500' : 'bg-st-line'}`} aria-hidden />
+              <span className="sr-only">{hasInstructions ? '(being followed)' : '(none yet)'}</span>
+            </button>}
           </div>
         </div>
-        {showSettings && <ScheduleForm settings={st} busy={busy} onSave={(v) => act('/api/stories/settings', v)} />}
+        {showSettings && <ScheduleForm settings={st} busy={busy} onSave={({ scriptAt, dueAt }) => act('/api/stories/settings', { scriptAt, dueAt })} />}
+        {showInstructions && st.instructions && <InstructionsForm saved={st.instructions} stories={data.stories} today={data.today} busy={busy} onSave={(v) => act('/api/stories/instructions', v)} />}
         {showDrive && data.driveStatus && <DriveForm key={st.drive?.folder ?? ''} settings={st} status={data.driveStatus} busy={busy} onAct={(body) => act('/api/stories/drive', body)} />}
       </section>
 
@@ -141,12 +175,23 @@ function StoryList({ page, bridge }: { page: Page; bridge: ReturnType<typeof use
         ))}
       </div>
 
+      {tab === 'scripts' && data.stories.length > 0 && (
+        <div>
+          <div className="relative">
+            <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-st-mute pointer-events-none" aria-hidden />
+            <input type="search" value={query} onChange={(e) => setQuery(e.target.value)} onKeyDown={(e) => { if (e.key === 'Escape') setQuery(''); }}
+              aria-label="Search stories by title or date" placeholder="Search by title or date, for example: sagam maata, angry cloud, 27 Dec" className={`${field} !pl-9`} />
+          </div>
+          <p role="status" className={query.trim() ? 'mt-2 text-xs text-st-mute' : 'sr-only'}>{query.trim() ? (shown.length ? `${shown.length} of ${data.stories.length} stories` : `No story matches "${query.trim()}".`) : ''}</p>
+        </div>
+      )}
+
       {tab === 'voices' ? (
         <VoicePanel voices={data.voices} busy={busy} onSave={(voices) => act('/api/stories/voices', { voices })}
           getPreview={(key, voice) => call<{ url: string }>('/api/stories/preview', { key, voice }).then((r) => r.url)} />
       ) : data.stories.length === 0 ? (
         <p className="text-sm text-st-mute">No stories yet. The first one is written at {hm(st.scriptAt)}, or press <b>Write today&apos;s story now</b>.</p>
-      ) : data.stories.map((s, i) => <StoryCard key={s.day} s={s} open={i === 0} busy={busy} bridge={bridge} canUpload={canUpload} onAct={act} onVoices={() => setTab('voices')} />)}
+      ) : shown.map((s, i) => <StoryCard key={s.day} s={s} open={i === 0} busy={busy} bridge={bridge} canUpload={canUpload} onAct={act} onReschedule={reschedule} onVoices={() => setTab('voices')} />)}
     </div>
   );
 }
@@ -184,11 +229,62 @@ function DriveForm({ settings, status, busy, onAct }: { settings: Settings; stat
   );
 }
 
+// What the coming scripts must be about: for all of them, and optionally for one date. The date is the
+// one a story is scheduled for, so a date that already has a story cannot be used any more.
+function InstructionsForm({ saved, stories, today, busy, onSave }: { saved: Instructions; stories: Story[]; today: string; busy: boolean; onSave: (v: Instructions) => Promise<void> }) {
+  const [v, setV] = useState(saved);
+  const same = JSON.stringify(v) === JSON.stringify(saved);
+  const onDate = (d: string) => stories.find((s) => dayOf(s.scheduledFor) === d);
+  const setDay = (i: number, x: Partial<Instructions['days'][number]>) => setV({ ...v, days: v.days.map((d, k) => (k === i ? { ...d, ...x } : d)) });
+  function addDay() {
+    const taken = new Set([...stories.map((s) => dayOf(s.scheduledFor)), ...v.days.map((d) => d.date)]);
+    const at = new Date(`${today}T12:00:00`);
+    while (taken.has(dayOf(at.getTime()))) at.setDate(at.getDate() + 1);
+    setV({ ...v, days: [...v.days, { date: dayOf(at.getTime()), text: '' }] });
+  }
+  // The bridge trims and sorts what it saves: show that version once it is back.
+  const savedText = JSON.stringify(saved);
+  useEffect(() => { setV(JSON.parse(savedText)); }, [savedText]);
+  return (
+    <div className="mt-4 pt-4 border-t border-st-line space-y-4">
+      <div>
+        <label className={label} htmlFor="story-instructions">Instructions for all upcoming scripts</label>
+        <textarea id="story-instructions" rows={5} maxLength={6000} value={v.general} onChange={(e) => setV({ ...v, general: e.target.value })} className={field}
+          placeholder="For example: Stories about school life this month: sharing lunch, telling the truth about homework, being kind to a new classmate. Keep them funny." />
+        <p className="mt-1 text-xs text-st-mute">New scripts are written only from this. If you list several stories, they are taken in order, one a day. Leave it empty and Claude picks the topics.</p>
+      </div>
+      <div>
+        <span className={label}>For one day only (optional)</span>
+        <div className="space-y-3">
+          {v.days.map((d, i) => {
+            const there = d.date ? onDate(d.date) : undefined;
+            return (
+              <div key={i}>
+                <div className="flex flex-wrap sm:flex-nowrap items-start gap-2">
+                  <input type="date" value={d.date} onChange={(e) => setDay(i, { date: e.target.value })} aria-label="Date the story is scheduled for" className={`${field} !w-40 shrink-0`} />
+                  <textarea rows={2} maxLength={2000} value={d.text} onChange={(e) => setDay(i, { text: e.target.value })} aria-label={`Instruction for ${d.date || 'this date'}`} placeholder="What this day's story should be about" className={`${field} min-w-0 flex-1`} />
+                  <button onClick={() => setV({ ...v, days: v.days.filter((_, k) => k !== i) })} aria-label={`Remove the instruction for ${d.date || 'this date'}`} className="p-2 text-st-mute hover:text-red-700"><X size={16} aria-hidden /></button>
+                </div>
+                {there ? <p className="mt-1 text-xs text-st-mute">This date already has a story: {there.titleEn || there.title || 'being written'}.</p>
+                  : d.date && d.date < today ? <p className="mt-1 text-xs text-amber-800">This date has passed, so no story will be written for it.</p> : null}
+              </div>
+            );
+          })}
+          <button onClick={addDay} className={btnGhost}><Plus size={15} aria-hidden /> Add a day</button>
+        </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-3">
+        <button disabled={busy || same} onClick={() => onSave(v)} className={btn}><Check size={15} aria-hidden /> {same ? 'Saved' : 'Save instructions'}</button>
+        <p className="text-xs text-st-mute">Scripts already written don&apos;t change. Every story still has Chintu, Kaaki and the narrator, and stays under 1:20.</p>
+      </div>
+    </div>
+  );
+}
+
 function ScheduleForm({ settings, busy, onSave }: { settings: Settings; busy: boolean; onSave: (v: Settings) => void }) {
   const [v, setV] = useState(settings);
   return (
     <div className="mt-4 pt-4 border-t border-st-line flex flex-wrap items-end gap-4">
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={v.enabled} onChange={(e) => setV({ ...v, enabled: e.target.checked })} className="accent-[#F26B21] h-4 w-4" /> Write a story every day</label>
       <div><span className={label}>Script written at</span><input type="time" value={v.scriptAt} onChange={(e) => setV({ ...v, scriptAt: e.target.value })} className={`${field} w-32`} /></div>
       <div><span className={label}>Video ready by</span><input type="time" value={v.dueAt} onChange={(e) => setV({ ...v, dueAt: e.target.value })} className={`${field} w-32`} /></div>
       <button disabled={busy} onClick={() => onSave(v)} className={btnGhost}><Check size={15} aria-hidden /> Save schedule</button>
@@ -197,7 +293,7 @@ function ScheduleForm({ settings, busy, onSave }: { settings: Settings; busy: bo
   );
 }
 
-function StoryCard({ s, open, busy, bridge, canUpload, onAct, onVoices }: { canUpload: boolean; s: Story; open: boolean; busy: boolean; bridge: ReturnType<typeof useBridge>; onAct: (path: string, body: object) => Promise<void>; onVoices: () => void }) {
+function StoryCard({ s, open, busy, bridge, canUpload, onAct, onReschedule, onVoices }: { canUpload: boolean; onReschedule: (s: Story, scheduledFor: number) => Promise<void>; s: Story; open: boolean; busy: boolean; bridge: ReturnType<typeof useBridge>; onAct: (path: string, body: object) => Promise<void>; onVoices: () => void }) {
   const names = Object.fromEntries((s.characters ?? []).map((c) => [c.key, c]));
   const missing = s.missing ?? [];
   // Every voice set but held back from the video: say so, rather than "Needs voices".
@@ -207,7 +303,7 @@ function StoryCard({ s, open, busy, bridge, canUpload, onAct, onVoices }: { canU
     <article className={`${card} overflow-hidden`}>
       <header className="p-5 pb-4">
         <div className="flex flex-wrap items-center gap-2 text-xs">
-          <span className="font-medium text-st-ink">{dayName(s.day)}</span>
+          <span className="font-medium text-st-ink">{isDay(s.day) ? dayName(dayOf(s.scheduledFor)) : s.day}</span>
           <span className={`rounded-full px-2 py-0.5 font-medium ${status.cls}`}>{status.text}</span>
           <span className="rounded-full px-2 py-0.5 bg-st-surface text-st-ink tabular-nums">Scheduled for {when(s.scheduledFor)}</span>
           {s.handMade && <span className="rounded-full px-2 py-0.5 bg-st-surface text-st-mute">Made by hand</span>}
@@ -222,7 +318,7 @@ function StoryCard({ s, open, busy, bridge, canUpload, onAct, onVoices }: { canU
         {(s.moral || s.moralEn) && <p className="text-sm mt-1"><span className="text-st-mute">Moral: </span>{s.moral}{s.moralEn && <span className="text-st-mute"> ({s.moralEn})</span>}</p>}
         <dl className="mt-3 grid grid-cols-2 sm:grid-cols-4 gap-x-4 gap-y-1 text-xs">
           <div><dt className="text-st-mute">Created</dt><dd className="text-st-ink tabular-nums">{when(s.createdAt)}</dd></div>
-          <div><dt className="text-st-mute">Scheduled for</dt><dd><ScheduleEdit s={s} busy={busy} onAct={onAct} /></dd></div>
+          <div><dt className="text-st-mute">Scheduled for</dt><dd><ScheduleEdit s={s} busy={busy} onReschedule={onReschedule} /></dd></div>
           <div><dt className="text-st-mute">Length</dt><dd className="text-st-ink tabular-nums">{s.seconds ? `${s.seconds.toFixed(1)} s` : s.estSeconds ? `about ${s.estSeconds} s` : '—'}{s.words ? ` · ${s.words} words` : ''}</dd></div>
           <div><dt className="text-st-mute">Video finished</dt><dd className="text-st-ink tabular-nums">{s.finishedAt ? when(s.finishedAt) : '—'}</dd></div>
         </dl>
@@ -415,7 +511,7 @@ function VoicePanel({ voices, busy, onSave, getPreview }: { voices: Voice[]; bus
 }
 
 // The scheduled date and time, changed in place.
-function ScheduleEdit({ s, busy, onAct }: { s: Story; busy: boolean; onAct: (path: string, body: object) => Promise<void> }) {
+function ScheduleEdit({ s, busy, onReschedule }: { s: Story; busy: boolean; onReschedule: (s: Story, scheduledFor: number) => Promise<void> }) {
   const [open, setOpen] = useState(false);
   const local = (ms: number) => new Date(ms - new Date(ms).getTimezoneOffset() * 60000).toISOString().slice(0, 16);
   const [v, setV] = useState(() => local(s.scheduledFor));
@@ -427,7 +523,7 @@ function ScheduleEdit({ s, busy, onAct }: { s: Story; busy: boolean; onAct: (pat
   return (
     <span className="flex items-center gap-1">
       <input type="datetime-local" value={v} onChange={(e) => setV(e.target.value)} className="border border-st-line rounded px-1 py-0.5 text-xs" aria-label="Scheduled date and time" />
-      <button disabled={busy || !v} onClick={async () => { await onAct('/api/stories/schedule', { day: s.day, scheduledFor: new Date(v).getTime() }); setOpen(false); }} className="text-18-orange font-medium" aria-label="Save the date">Save</button>
+      <button disabled={busy || !v} onClick={async () => { await onReschedule(s, new Date(v).getTime()); setOpen(false); }} className="text-18-orange font-medium" aria-label="Save the date">Save</button>
       <button onClick={() => setOpen(false)} className="text-st-mute" aria-label="Cancel">✕</button>
     </span>
   );

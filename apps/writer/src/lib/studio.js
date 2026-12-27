@@ -152,7 +152,7 @@ async function home() {
         <a class="card new-card" href="#" id="newCard"><div class="cover">+ Start a new book</div></a>
         ${data.map(p => `
           <a class="card" href="#/p/${p.id}">
-            <div class="cover">${esc(p.title)}</div>
+            <div class="cover" data-cover="${p.id}">${esc(p.title)}</div>
             <div class="meta"><b>${esc(p.title)}</b><span>${p.chapters[0]?.count || 0} pages/chapters · ${published.has(p.id) ? 'Published' : p.status === 'complete' ? 'Complete' : 'Draft'} · ${ago(p.updated_at)}</span></div>
             <button class="btn sm icon more" data-more="${p.id}" title="More" aria-label="More options for ${esc(p.title)}" aria-haspopup="menu" aria-expanded="false">⋯</button>
             <div class="menu" role="menu" data-menu="${p.id}">
@@ -165,6 +165,13 @@ async function home() {
       </div>
       ${data.length ? '' : '<p class="empty">No books yet. Start one — it is saved as a draft as you write.</p>'}
     </section>`;
+  // Uploaded front covers replace the title once they arrive, so the list never waits for images.
+  sb.from('projects').select('id, img:settings->>coverImg').eq('settings->>coverMode', 'image').then(({ data: covers }) => {
+    for (const c of covers || []) {
+      const box = c.img && view.querySelector(`[data-cover="${c.id}"]`);
+      if (box) box.innerHTML = `<img src="${esc(c.img)}" alt="">`;
+    }
+  });
   const create = async e => {
     e.preventDefault();
     const author = await askAuthor();

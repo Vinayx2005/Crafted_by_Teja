@@ -171,6 +171,24 @@ function NoConnect({ error, onRetry }: { error: string; onRetry: () => void }) {
 }
 
 export function Offline({ onRetry }: { onRetry: () => void }) {
+  const { id: brandId } = useParams<{ id: string }>();
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState('');
+  // A website cannot start a program: only Content Studio running on this PC can.
+  const [here, setHere] = useState(false);
+  useEffect(() => { setHere(/^(localhost|127\.0\.0\.1)$/.test(window.location.hostname)); }, []);
+  async function start() {
+    setStarting(true); setError('');
+    try {
+      await api('editor.start', { brandId });
+      for (let i = 0; i < 40; i++) {
+        if (await fetch(`${BRIDGE}/api/ping`).then((r) => r.ok, () => false)) return onRetry();
+        await new Promise((r) => setTimeout(r, 500));
+      }
+      throw new Error('The editor did not answer within 20 seconds. Look at the Video Editor window that opened: it says what went wrong.');
+    } catch (e) { setError((e as Error).message); }
+    setStarting(false);
+  }
   if (CLOUD) return (
     <section className={`${card} p-6 max-w-2xl`}>
       <div className="flex items-center gap-2"><Plug size={18} className="text-18-orange" aria-hidden /><h2 className="font-semibold">The editor server is not answering</h2></div>
@@ -180,15 +198,21 @@ export function Offline({ onRetry }: { onRetry: () => void }) {
   );
   return (
     <section className={`${card} p-6 max-w-2xl`}>
-      <div className="flex items-center gap-2"><Plug size={18} className="text-18-orange" aria-hidden /><h2 className="font-semibold">Start the editor on your PC</h2></div>
+      <div className="flex items-center gap-2"><Plug size={18} className="text-18-orange" aria-hidden /><h2 className="font-semibold">{here ? 'The editor is not running' : 'Start the editor on your PC'}</h2></div>
       <p className="text-sm text-st-mute mt-2 leading-relaxed">
-        The Video Editor edits on your own PC, so a small helper has to be running there. Open this page on that PC.
+        {here ? 'Press Start editor. A window opens on this PC; keep it open (you can minimize it) while you work. This page then connects by itself.'
+          : 'The Video Editor edits on your own PC, so a small helper has to be running there. Open this page on that PC.'}
       </p>
-      <ol className="mt-4 space-y-2 text-sm text-st-ink list-decimal pl-5">
+      {here && <div className="mt-5 flex flex-wrap gap-2">
+        <button onClick={start} disabled={starting} className={btn}>{starting ? <Spinner /> : <Play size={15} aria-hidden />} {starting ? 'Starting…' : 'Start editor'}</button>
+        <button onClick={onRetry} disabled={starting} className={btnGhost}><RefreshCw size={15} aria-hidden /> Try again</button>
+      </div>}
+      {error && <div className="mt-3"><ErrorNote text={error} /></div>}
+      {!here && <><ol className="mt-4 space-y-2 text-sm text-st-ink list-decimal pl-5">
         <li>Double-click <b>start.cmd</b> in <code>D:\Editing\editor-bridge</code>.</li>
         <li>Leave the window that opens running, then press <b>Try again</b>. The page connects by itself.</li>
       </ol>
-      <button onClick={onRetry} className={`${btn} mt-5`}><RefreshCw size={15} aria-hidden /> Try again</button>
+      <button onClick={onRetry} className={`${btn} mt-5`}><RefreshCw size={15} aria-hidden /> Try again</button></>}
     </section>
   );
 }

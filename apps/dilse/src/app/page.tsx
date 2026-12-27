@@ -17,17 +17,16 @@ async function getData() {
       .from('books')
       .select('*')
       .not('published_at', 'is', null)
-      .order('published_at', { ascending: false })
-      .limit(1),
+      .order('published_at', { ascending: true }),
   ]);
   return {
     stories: (stories || []) as Story[],
-    book:    (books?.[0] as Book | undefined) ?? null,
+    books:   (books || []) as Book[],
   };
 }
 
 export default async function Home() {
-  const { stories, book } = await getData();
+  const { stories, books } = await getData();
   const cards = stories.map((s) => ({
     slug: s.slug,
     title: s.title,
@@ -71,7 +70,7 @@ export default async function Home() {
         </div>
       </section>
 
-      {book && (
+      {books.length > 0 && (
         <section className="py-24 bg-gray-50">
           <div className="container mx-auto px-6 sm:px-[50px] max-w-7xl">
             <div className="flex justify-between items-end mb-16 border-b border-black pb-6">
@@ -80,26 +79,35 @@ export default async function Home() {
                 Discover
               </Link>
             </div>
-            <div className="flex flex-col md:flex-row gap-12 items-center max-w-5xl mx-auto">
-              <div className="w-full md:w-1/3 aspect-[3/4] flex items-center justify-center">
-                <img
-                  src={book.cover_url || '/aksharaala-nuvve.jpg'}
-                  alt={`${book.title} cover`}
-                  className="h-full w-full object-cover rounded-[10px]"
-                />
-              </div>
-              <div className="w-full md:w-2/3 flex flex-col gap-6">
-                <h3 className="font-serif font-bold text-[24px]">{book.title}</h3>
-                {book.description && <p className="text-gray-600 text-[16px]">{book.description}</p>}
-                <div>
-                  <Link
-                    href="/books"
-                    className="inline-flex h-8 rounded-full px-8 border border-black text-black hover:bg-black hover:text-white transition-colors items-center"
-                  >
-                    Read More
-                  </Link>
+            <div className="space-y-24">
+              {books.map((book) => (
+                <div key={book.id} className="flex flex-col md:flex-row gap-12 items-center max-w-5xl mx-auto">
+                  <div className="w-full md:w-1/3">
+                    <img
+                      src={book.cover_url || '/aksharaala-nuvve.jpg'}
+                      alt={`${book.title} cover`}
+                      className="w-full h-auto rounded-[10px]"
+                    />
+                  </div>
+                  <div className="w-full md:w-2/3 flex flex-col gap-6">
+                    {book.date_display && (
+                      <p className="font-serif text-sm uppercase tracking-widest text-gray-500">
+                        Launched: {book.date_display}
+                      </p>
+                    )}
+                    <h3 className="font-serif font-bold text-[24px]">{book.title}</h3>
+                    {book.description && <p className="text-gray-600 text-[16px]">{book.description}</p>}
+                    <div>
+                      <Link
+                        href="/books"
+                        className="inline-flex h-8 rounded-full px-8 border border-black text-black hover:bg-black hover:text-white transition-colors items-center"
+                      >
+                        Read More
+                      </Link>
+                    </div>
+                  </div>
                 </div>
-              </div>
+              ))}
             </div>
           </div>
         </section>
