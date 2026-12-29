@@ -45,6 +45,17 @@ export default async function BooksPage() {
                   alt={`${book.title} cover`}
                   className="mx-auto w-full max-w-[360px] rounded-sm"
                 />
+                {book.buying_link && (
+                  <a
+                    href={book.buying_link}
+                    target="_blank"
+                    rel="noreferrer"
+                    aria-label={`Check out ${book.title} on Amazon`}
+                    className="mx-auto mt-6 flex h-12 w-full max-w-[360px] items-center justify-center rounded-full bg-[#FF9900] px-8 font-serif font-bold text-black transition-colors hover:bg-[#E88B00]"
+                  >
+                    Check it out on Amazon
+                  </a>
+                )}
               </div>
               <div className="w-full lg:w-3/5 flex flex-col gap-8">
                 <div className="flex items-center gap-4 border-b border-gray-200 pb-4 font-serif text-sm uppercase tracking-widest text-gray-500">
@@ -60,14 +71,6 @@ export default async function BooksPage() {
                 {book.body_md && (
                   <div className="dilse-prose max-w-none">
                     {book.body_md.split(/\n\n+/).map((p) => <p key={p}>{p}</p>)}
-                  </div>
-                )}
-                {book.buying_link && (
-                  <div className="flex flex-wrap gap-4 pt-2">
-                    <a href={book.buying_link} target="_blank" rel="noreferrer"
-                       className="rounded-full bg-black px-8 h-11 font-serif text-white hover:bg-gray-800 inline-flex items-center">
-                      Buy Now
-                    </a>
                   </div>
                 )}
               </div>
