@@ -1,6 +1,6 @@
 'use client';
 
-// Shared engine for the team charades games (Guess The Company, Who Am I?):
+// Shared engine for the team charades games (Guess The Company, Who Am I?, Guess The…):
 // two teams, timed turns, swipe right = guessed / left = skip, buzzer, scoreboard, how-to/rules popup.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
@@ -16,12 +16,24 @@ type Props<T> = {
   intro: ReactNode;
   howToPlay: string[];
   rules: string[];
-  items: T[];
+  items: T[]; // empty = nothing picked yet, so the game can't start
   label: (item: T) => string; // shown in the end-of-turn results list
   renderCard: (item: T) => ReactNode;
+  setup?: ReactNode; // extra choices shown first on the setup screen
+  backHref?: string;
 };
 
-export default function SwipeGame<T>({ title, intro, howToPlay, rules, items, label, renderCard }: Props<T>) {
+export default function SwipeGame<T>({
+  title,
+  intro,
+  howToPlay,
+  rules,
+  items,
+  label,
+  renderCard,
+  setup,
+  backHref,
+}: Props<T>) {
   const [phase, setPhase] = useState<Phase>('setup');
   const [teams, setTeams] = useState(['Team A', 'Team B']);
   const [scores, setScores] = useState([0, 0]);
@@ -152,6 +164,7 @@ export default function SwipeGame<T>({ title, intro, howToPlay, rules, items, la
         title={title}
         howToPlay={howToPlay}
         rules={rules}
+        backHref={backHref}
         dialog={dialog}
         onOpen={() => {
           if (phase === 'playing') pausedMs.current = endsAt.current - Date.now();
@@ -162,6 +175,7 @@ export default function SwipeGame<T>({ title, intro, howToPlay, rules, items, la
         <>
           <p className="text-white/60 mb-8 leading-relaxed">{intro}</p>
           <div className="space-y-4 bg-18-surface border border-18-border rounded-2xl p-5">
+            {setup}
             {teams.map((t, i) => (
               <label key={i} className="block">
                 <span className="text-xs text-white/50">Team {i + 1} name</span>
@@ -199,7 +213,8 @@ export default function SwipeGame<T>({ title, intro, howToPlay, rules, items, la
           </div>
           <button
             onClick={startGame}
-            className="mt-6 w-full bg-18-orange hover:bg-orange-600 text-white font-bold rounded-2xl py-4 transition-colors"
+            disabled={items.length === 0}
+            className="mt-6 w-full bg-18-orange hover:bg-orange-600 disabled:opacity-40 text-white font-bold rounded-2xl py-4 transition-colors"
           >
             Start game
           </button>
@@ -224,6 +239,15 @@ export default function SwipeGame<T>({ title, intro, howToPlay, rules, items, la
           <button onClick={() => setPhase('setup')} className="mt-4 text-xs text-white/40 hover:text-white inline-flex items-center gap-1">
             <RotateCcw size={12} /> New game
           </button>
+        </div>
+      )}
+
+      {/* Render the coming cards hidden so their images (if any) are already loaded, even when swiping fast. */}
+      {(phase === 'ready' || phase === 'playing') && (
+        <div hidden>
+          {deck.slice(pos, pos + 5).map((c, i) => (
+            <div key={pos + i}>{renderCard(c)}</div>
+          ))}
         </div>
       )}
 
@@ -270,8 +294,6 @@ export default function SwipeGame<T>({ title, intro, howToPlay, rules, items, la
           >
             {renderCard(card)}
           </div>
-          {/* Render the next card hidden so its image (if any) is already loaded when it's swiped in. */}
-          {deck[pos + 1] !== undefined && <div hidden>{renderCard(deck[pos + 1])}</div>}
           <div className="grid grid-cols-2 gap-3 mt-4">
             <button
               onClick={() => next(false)}

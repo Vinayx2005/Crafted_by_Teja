@@ -20,9 +20,6 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 </div>
                 <span className="font-bold text-sm">Games · Crafted by Teja</span>
               </a>
-              <a href="https://craftedbyteja.com" className="text-sm text-white/70 hover:text-white transition-colors">
-                ← Home
-              </a>
             </nav>
           </header>
           <main className="flex-1">{children}</main>

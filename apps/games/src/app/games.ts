@@ -1,8 +1,11 @@
-import { Ban, Building2, Shuffle, Type, UserRound, type LucideIcon } from 'lucide-react';
+import { Ban, Building2, Clapperboard, Shuffle, Type, UserRound, type LucideIcon } from 'lucide-react';
 
 export type Mode = 'In person' | 'Virtual' | 'Solo';
 
+export type Audience = 'founders' | 'everyone'; // which home page tab lists the game
+
 export type Game = {
+  audience: Audience;
   slug: string; // served at /<slug> from src/app/<slug>/page.tsx
   title: string;
   tagline: string;
@@ -17,6 +20,7 @@ export type Game = {
 // Add a game: one entry here + one folder at src/app/<slug>/, then flip live.
 export const GAMES: Game[] = [
   {
+    audience: 'founders',
     slug: 'guess-the-company',
     title: 'Guess The Company',
     tagline: 'Dumb charades for founders. Your team gives clues, the other team heckles. Swipe right if guessed.',
@@ -28,6 +32,7 @@ export const GAMES: Game[] = [
     live: true,
   },
   {
+    audience: 'founders',
     slug: 'who-am-i',
     title: 'Who Am I?',
     tagline: 'You’re the famous founder on screen. Your team describes you, the other team heckles. Guess who you are.',
@@ -39,6 +44,7 @@ export const GAMES: Game[] = [
     live: true,
   },
   {
+    audience: 'founders',
     slug: 'pitch-taboo',
     title: 'Pitch Taboo',
     tagline: 'Logo colour + core job + taboo word = ? Every team races on the same card. First to crack it scores.',
@@ -50,6 +56,7 @@ export const GAMES: Game[] = [
     live: true,
   },
   {
+    audience: 'founders',
     slug: 'letter-rush',
     title: 'Startup Letter Rush',
     tagline: 'One letter, one category, one big team. Name a company, founder or startup term before the buzzer — or you’re out.',
@@ -61,6 +68,7 @@ export const GAMES: Game[] = [
     live: true,
   },
   {
+    audience: 'founders',
     slug: 'pivot-chain',
     title: 'Pivot Chain',
     tagline: 'Pivot a real company, one player at a time, against the clock. A mentor picks the winning idea.',
@@ -70,5 +78,29 @@ export const GAMES: Game[] = [
     icon: Shuffle,
     accent: 'from-violet-500 to-indigo-600',
     live: false,
+  },
+  {
+    audience: 'everyone',
+    slug: 'everyone/guess-the',
+    title: 'Guess The…',
+    tagline: 'Cartoon, hero, heroine, film or song? Pick one, pick the industry, and get your teammate to guess it.',
+    players: '4+',
+    minutes: 15,
+    modes: ['In person'],
+    icon: Clapperboard,
+    accent: 'from-cyan-500 to-blue-600',
+    live: true,
+  },
+  {
+    audience: 'everyone',
+    slug: 'everyone/tabu',
+    title: 'Tabu',
+    tagline: 'The clues + a taboo word = ? Cartoons, heroes, heroines, films or music. First team to crack it scores.',
+    players: '3+',
+    minutes: 10,
+    modes: ['In person', 'Virtual'],
+    icon: Ban,
+    accent: 'from-red-500 to-rose-600',
+    live: true,
   },
 ];
