@@ -1843,7 +1843,7 @@ Pacha Bottasi|Baahubali|Romance with body art|Tattoo
 Manohari|Baahubali|Bar dance|Three dancers
 Panchadara Bomma|Magadheera|Sweet love chase|Sugar doll
 Dheera Dheera|Magadheera|Royal romance|Warrior
-Nuvvunte Chalu|Aay|Soft love|Godavari village
+Nuvvunte Chaley|Andhra King Taluka|Soft love|Superstar's fan
 Yenti Yenti|Geetha Govindam|Bridal melody|Village house
 Yem Sandeham Ledu|Oohalu Gusagusalade|Gentle melody|No doubt
 Choosi Chudangane|Chalo|Love at first look|Campus
@@ -1904,7 +1904,7 @@ Something Something|Nuvvostanante Nenoddantana|Flirty song|English phrase
 Nuvve Nuvve Kaavalantundi|Tarun and Richa film (2000)|Longing for a friend|Childhood
 Mellaga Karagani|Varsham|Rain love|Melting
 Langa Voni|Varsham|Rain dance|Half sari
-Feel My Love|Arya|One-way love|Train
+Feel My Love|Arya|One-sided proposal|Train
 Uppenantha|Arya 2|Tsunami-like love|Ocean
 Top Lesi Poddi|Iddarammayilatho|Party dance|Spain
 Seeti Maar|DJ: Duvvada Jagannadham|Whistle dance|Remade for Radhe
@@ -2116,7 +2116,7 @@ Don't Start Now|Dua Lipa|Moving on|Disco bass
 Wrecking Ball|Miley Cyrus|Raw heartbreak|Demolition
 Party in the U.S.A.|Miley Cyrus|Homesick to happy|Hands up
 Rap God|Eminem|Super-fast rapping|Robot head
-Love the Way You Lie|Eminem and Rihanna|Toxic love|House on fire
+Love the Way You Lie|Eminem and Rihanna|Toxic couple|House on fire
 The Real Slim Shady|Eminem|Mocking rap|Bleached hair
 Numb|Linkin Park|Pressure|Tired of being
 Diamonds|Rihanna|Shining love|Sky
@@ -2359,7 +2359,7 @@ Kanna Haniyondige|Manasaare|Tears|"With a teardrop"
 Lifu Ishtene|Pancharangi|Life is just this|Beach
 Ee Sanje Yakagide|Geleya|Evening longing|Dusk
 Hale Paathre|Junglee|Scrap-dealer dance|Old vessels
-Kariya I Love You|Duniya|Poor couple's love|Dark man
+Kariya I Love You|Duniya|Poor couple's romance|Dark man
 Shiva Antha Hogutidde|Jackie|Bike-ride mischief|Road
 Ekka Raja Rani|Jackie|Card-game dance|Ace
 Kodagana Koli Nungitha|Folk (Shishunala Sharif)|Riddle folk song|Hen swallowed a monkey
@@ -2368,7 +2368,7 @@ Tagaru Banthu Tagaru|Shivanna film (2018)|Ram-fight mass song|Horns
 Mental Ho Jawa|Tagaru|Crazy love|Beach
 Katheyondu Helide|Kirik Party|Storyteller's love|Hostel
 Thirboki Jeevana|Kirik Party|Carefree student life|Vagabond
-Appa I Love You|Chowka|Father's love|Emotional tears
+Appa I Love You|Chowka|Thanking a father|Emotional tears
 Alladsu Alladsu|Chowka|Bottle dance|Shake it
 Kannu Hodiyaka|Roberrt|Wink romance|Asha Bhat
 Jai Sri Ram|Roberrt|Hanuman mass song|Temple fight

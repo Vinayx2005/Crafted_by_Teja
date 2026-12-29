@@ -1,5 +1,6 @@
 'use client';
 
+import { useRef, useState } from 'react';
 import SwipeGame from '../../SwipeGame';
 import { CATEGORIES, type Category, type EveryoneCard } from '../cards';
 import { IMAGES } from '../images';
@@ -24,7 +25,10 @@ const NO_PICTURE: Record<Category, string> = { cartoons: '📺', heroes: '🎬',
 
 // Picture on the first half, name and details on the second (stacked on phones).
 function GuessCard({ c, category }: { c: EveryoneCard; category: Category }) {
-  const img = IMAGES[`${category}:${c.industry ?? ''}:${c.name}`];
+  // The photo host sometimes refuses a request: try each picture once more, then show the icon.
+  const [failed, setFailed] = useState(false);
+  const retried = useRef(false);
+  const img = failed ? undefined : IMAGES[`${category}:${c.industry ?? ''}:${c.name}`];
   return (
     <div className="w-full grid md:grid-cols-2 gap-4 md:gap-6 items-center">
       <div
@@ -37,6 +41,12 @@ function GuessCard({ c, category }: { c: EveryoneCard; category: Category }) {
           <img
             src={img.src}
             alt={img.who ?? c.name}
+            onError={(e) => {
+              if (retried.current) return setFailed(true);
+              retried.current = true;
+              const el = e.currentTarget;
+              setTimeout(() => (el.src = img.src), 1500);
+            }}
             draggable={false} // native image drag would hijack the swipe
             className={`h-full w-full ${img.fit === 'contain' ? 'object-contain p-2' : 'object-cover object-top'}`}
           />
