@@ -535,7 +535,7 @@ Delhi Ganesh|Michael Madana Kama Rajan|Father and cook roles|Fish in sambar|Avva
 Nassar|Thevar Magan|Long nose, great actor|Bijjaladeva|Kuruthipunal
 Raghuvaran|Baashha|Stylish villain|Mark Antony|Mudhalvan
 Radha Ravi|Annamalai|Loud villain|Union leader|Uzhaippali
-Anandaraj|Baashha|90s villain|Comedy comeback|Ghilli
+Anandaraj|Baashha|90s villain|Comedy comeback|Naanum Rowdy Dhaan
 Ponnambalam|Nattamai|Stunt villain|Tall muscle man|Muthu
 Mansoor Ali Khan|Captain Prabhakaran|Villain who rants|Leo's den|Gentleman
 Napoleon|Seevalaperi Pandi|Village muscle|Minister|Ettupatti Rasa
@@ -549,7 +549,7 @@ Parthiban|Pudhea Paadhai|Wordplay and solo film|One slipper|Oththa Seruppu Size 
 T. Rajendar|Uyirullavarai Usha|Rhyming speeches|Long hair and beard|Mythili Ennai Kaathali
 S. V. Sekar|Manal Kayiru|Stage comedy|Marriage conditions|Kudumbam Oru Kadambam
 Rahman|Pudhu Pudhu Arthangal|80s dancer|Rasheed|Sangamam
-Suresh|Panneer Pushpangal|80s youth hero|Villain comeback|Thala
+Suresh|Panneer Pushpangal|80s youth hero|Villain comeback|Thalaivaa
 Vineeth|Kadhal Desam|Classical dancer|Friendship triangle|Chandramukhi
 Abbas|Kadhal Desam|90s chocolate boy|Toilet cleaner ad|Padayappa
 Prashanth|Jeans|90s heartthrob|Twins and Aishwarya Rai|Jodi
@@ -788,7 +788,7 @@ Sanghavi|Sindhooram|90s lead|Mysore|Samarasimha Reddy
 Indraja|Yamaleela|90s lead|Comedy-show judge|Amma Donga
 Aamani|Subhalagnam|Wife who sells her husband|Greed|Mister Pellam
 Yamuna|Mouna Poratam|TV serials|Real-life court story|Mamagaru
-Kovai Sarala|Oriya|Comedy queen|Pair with Brahmanandam|Sandade Sandadi
+Kovai Sarala|Ori Nee Prema Bangaram Kaanu|Comedy queen|Pair with Brahmanandam|Sandade Sandadi
 Rama Prabha|Gundamma Katha|Old-time comedy|Pair with Rajababu|Chantabbai
 Suryakantham|Gundamma Katha|Fierce mother-in-law|Loud voice|Todi Kodallu
 Hema|Murari|Comedy side roles|Bigg Boss|Athadu
