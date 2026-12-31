@@ -1,4 +1,4 @@
-import { Ban, Building2, Clapperboard, Shuffle, Type, UserRound, type LucideIcon } from 'lucide-react';
+import { Ban, Building2, Clapperboard, Film, Shuffle, Type, UserRound, type LucideIcon } from 'lucide-react';
 
 export type Mode = 'In person' | 'Virtual' | 'Solo';
 
@@ -101,6 +101,18 @@ export const GAMES: Game[] = [
     modes: ['In person', 'Virtual'],
     icon: Ban,
     accent: 'from-red-500 to-rose-600',
+    live: true,
+  },
+  {
+    audience: 'everyone',
+    slug: 'everyone/guess-the-movies',
+    title: 'Guess the Movies',
+    tagline: 'Hero, heroine, villain, story, side actor. Open one clue at a time: the fewer you need, the more you score.',
+    players: '3+',
+    minutes: 15,
+    modes: ['In person', 'Virtual'],
+    icon: Film,
+    accent: 'from-violet-500 to-fuchsia-600',
     live: true,
   },
 ];

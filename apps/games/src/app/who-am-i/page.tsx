@@ -34,14 +34,14 @@ export default function WhoAmI() {
       items={FOUNDERS}
       label={(f) => f.name}
       renderCard={(f) => (
-        <div className="flex flex-col items-center">
+        <div className="flex flex-col items-center max-md:h-full max-md:w-full">
           <img
             src={f.img}
             alt={f.name}
             draggable={false} // native image drag would hijack the swipe
-            className="h-56 w-56 md:h-64 md:w-64 rounded-2xl object-cover object-top bg-18-bg"
+            className="max-md:flex-1 max-md:min-h-0 max-md:w-full md:h-64 md:w-64 rounded-2xl object-cover object-top bg-18-bg"
           />
-          <h2 className="text-3xl md:text-4xl font-black tracking-tight mt-4">{f.name}</h2>
+          <h2 className="text-3xl max-md:text-2xl md:text-4xl font-black tracking-tight mt-4 max-md:mt-2">{f.name}</h2>
           <p className="text-sm md:text-base text-18-orange font-semibold mt-1">{f.company}</p>
           <a
             href={`https://commons.wikimedia.org/wiki/File:${encodeURIComponent(f.file)}`}

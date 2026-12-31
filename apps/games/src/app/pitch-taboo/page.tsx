@@ -37,7 +37,7 @@ const initials = (name: string) =>
 function Card({ c, revealed }: { c: TabooCard; revealed: boolean }) {
   const icon = `url(${SIMPLE_ICONS}/${c.slug}.svg)`;
   return (
-    <div className="w-full flex flex-col md:flex-row items-stretch md:items-center gap-2">
+    <div className="w-full grid grid-cols-[1fr_auto_1fr] max-md:[&>*:nth-child(2)]:self-center max-md:[&>*:nth-child(n+4)]:col-span-3 md:flex md:items-center gap-2">
       <Box label="Logo colour">
         <div className="h-10 w-24 md:h-16 md:w-16 rounded-xl border border-white/15" style={{ background: c.hex }} />
       </Box>

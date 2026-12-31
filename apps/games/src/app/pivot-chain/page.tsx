@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Minus, Plus, RotateCcw, Shuffle, Trophy } from 'lucide-react';
-import { GameHeader, buzzer, randInt } from '../GameShell';
+import { GameHeader, GameScreen, buzzer, randInt } from '../GameShell';
 import { COMPANIES } from '../guess-the-company/companies';
 
 type Phase = 'setup' | 'playing' | 'mentor' | 'winner';
@@ -100,9 +100,9 @@ export default function PivotChain() {
   const field = 'bg-18-bg border border-18-border rounded-xl px-3 py-2 text-white outline-none focus:border-18-orange/60';
 
   return (
-    <div className="max-w-[748px] mx-auto px-4 md:px-6 py-10 md:py-16">
-      {/* 748px = 700px content + 2×24px padding */}
+    <GameScreen fit={phase !== 'setup'}>
       <GameHeader
+        compact={phase !== 'setup'}
         title="Pivot Chain"
         howToPlay={HOW_TO_PLAY}
         rules={RULES}
@@ -211,13 +211,13 @@ export default function PivotChain() {
 
       {phase === 'playing' && (
         <>
-          <div className="flex items-center justify-between mb-3 text-sm">
+          <div className="flex items-center justify-between mb-3 max-md:mb-1.5 text-sm">
             <span className="text-white/50">
               Pivot {step + 1} of {total}
             </span>
             <span className={`text-2xl font-black tabular-nums ${left <= 5 ? 'text-red-400' : 'text-white'}`}>{left}s</span>
           </div>
-          <div className="rounded-3xl border-2 border-18-border bg-18-surface p-6 md:p-8 text-center">
+          <div className="rounded-3xl border-2 border-18-border bg-18-surface p-6 max-md:p-4 max-md:flex-1 max-md:flex max-md:flex-col max-md:justify-center md:p-8 text-center">
             <p className="text-xs uppercase tracking-widest text-white/40">{step === 0 ? 'Starting company' : 'Pivot this'}</p>
             <p className="text-3xl md:text-5xl font-black tracking-tight mt-2 break-words">{lastIdea}</p>
             <p className="mt-6 text-white/60">
@@ -229,7 +229,7 @@ export default function PivotChain() {
               e.preventDefault();
               if (draft.trim()) advance({ player: current, idea: draft.trim(), froze: false });
             }}
-            className="mt-4 flex gap-2"
+            className="mt-4 max-md:mt-2 flex gap-2"
           >
             <input
               ref={input}
@@ -238,14 +238,14 @@ export default function PivotChain() {
               onChange={(e) => setDraft(e.target.value)}
               placeholder="Type their pivot, e.g. “Uber for dog walkers”"
               aria-label={`${current}'s pivot`}
-              className={`${field} flex-1 py-3`}
+              className={`${field} flex-1 min-w-0 py-3`}
             />
             <button disabled={!draft.trim()} className="bg-18-orange hover:bg-orange-600 disabled:opacity-40 text-white font-bold rounded-xl px-5">
               Lock in
             </button>
           </form>
           {chain.length > 0 && (
-            <ol className="mt-6 space-y-1 text-sm text-white/50">
+            <ol className="mt-6 max-md:mt-2 max-md:shrink-0 max-md:max-h-[22dvh] max-md:overflow-y-auto space-y-1 text-sm text-white/50">
               {chain.map((l, i) => (
                 <li key={i}>
                   <span className="text-white/70">{l.player}:</span> {l.froze ? <i className="text-red-400/70">froze</i> : l.idea}
@@ -313,6 +313,6 @@ export default function PivotChain() {
           </button>
         </div>
       )}
-    </div>
+    </GameScreen>
   );
 }

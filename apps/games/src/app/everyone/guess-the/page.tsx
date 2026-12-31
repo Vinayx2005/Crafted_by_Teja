@@ -30,9 +30,9 @@ function GuessCard({ c, category }: { c: EveryoneCard; category: Category }) {
   const retried = useRef(false);
   const img = failed ? undefined : IMAGES[`${category}:${c.industry ?? ''}:${c.name}`];
   return (
-    <div className="w-full grid md:grid-cols-2 gap-4 md:gap-6 items-center">
+    <div className="w-full max-md:h-full max-md:flex max-md:flex-col max-md:gap-2 md:grid md:grid-cols-2 md:gap-6 md:items-center">
       <div
-        className={`h-52 md:h-72 rounded-2xl overflow-hidden flex items-center justify-center ${
+        className={`max-md:flex-1 max-md:min-h-0 md:h-72 rounded-2xl overflow-hidden flex items-center justify-center ${
           img?.fit === 'contain' ? 'bg-white' : 'bg-18-bg'
         }`}
       >
@@ -55,13 +55,13 @@ function GuessCard({ c, category }: { c: EveryoneCard; category: Category }) {
         )}
       </div>
       <div className="min-w-0">
-        <h2 className="text-3xl md:text-4xl font-black tracking-tight break-words">{c.name}</h2>
-        <p className="text-sm md:text-base text-18-orange font-semibold mt-3">
+        <h2 className="text-3xl max-md:text-2xl md:text-4xl font-black tracking-tight break-words">{c.name}</h2>
+        <p className="text-sm md:text-base text-18-orange font-semibold mt-3 max-md:mt-1">
           {[c.industry, c.clue1].filter(Boolean).join(' · ')}
         </p>
-        <p className="text-sm md:text-base text-white/60 mt-1">{c.clue2}</p>
+        <p className="text-sm md:text-base text-white/60 mt-1 max-md:mt-0.5">{c.clue2}</p>
         {c.extra && (
-          <p className="text-sm text-white/60 mt-1">
+          <p className="text-sm text-white/60 mt-1 max-md:mt-0.5">
             {CATEGORIES[category].extra}: {c.extra}
           </p>
         )}
@@ -71,7 +71,7 @@ function GuessCard({ c, category }: { c: EveryoneCard; category: Category }) {
             target="_blank"
             rel="noreferrer"
             onPointerDown={(e) => e.stopPropagation()} // tapping the credit shouldn't start a swipe
-            className="inline-block text-[10px] text-white/40 hover:text-white/70 mt-3"
+            className="inline-block text-[10px] text-white/40 hover:text-white/70 mt-3 max-md:mt-1"
           >
             {img.who && `Pictured: ${img.who} · `}Photo: Wikimedia Commons
           </a>

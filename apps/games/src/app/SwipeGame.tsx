@@ -5,7 +5,7 @@
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Check, Minus, Plus, RotateCcw, X } from 'lucide-react';
-import { GameHeader, buzzer, shuffle } from './GameShell';
+import { GameHeader, GameScreen, buzzer, shuffle } from './GameShell';
 
 type Phase = 'setup' | 'ready' | 'playing' | 'turnover';
 
@@ -126,7 +126,7 @@ export default function SwipeGame<T>({
   }
 
   const scoreboard = (
-    <div className="grid grid-cols-2 gap-3 mb-6">
+    <div className="grid grid-cols-2 gap-3 mb-6 max-md:mb-3">
       {teams.map((t, i) => (
         <div
           key={i}
@@ -158,9 +158,9 @@ export default function SwipeGame<T>({
   );
 
   return (
-    <div className="max-w-[748px] mx-auto px-4 md:px-6 py-10 md:py-16">
-      {/* 748px = 700px content + 2×24px padding */}
+    <GameScreen fit={phase !== 'setup'}>
       <GameHeader
+        compact={phase !== 'setup'}
         title={title}
         howToPlay={howToPlay}
         rules={rules}
@@ -221,10 +221,10 @@ export default function SwipeGame<T>({
         </>
       )}
 
-      {(phase === 'turnover' || (phase === 'ready' && played)) && <div className="mt-6">{scoreboard}</div>}
+      {(phase === 'turnover' || (phase === 'ready' && played)) && <div className="mt-6 max-md:mt-2">{scoreboard}</div>}
 
       {phase === 'ready' && (
-        <div className="text-center bg-18-surface border border-18-border rounded-2xl p-8">
+        <div className="text-center bg-18-surface border border-18-border rounded-2xl p-8 max-md:p-6">
           <p className="text-white/60">Up next</p>
           <p className="text-3xl font-black text-18-orange mt-1">{teams[turn]}</p>
           <p className="text-sm text-white/50 mt-3">
@@ -253,7 +253,7 @@ export default function SwipeGame<T>({
 
       {phase === 'playing' && card !== undefined && (
         <>
-          <div className="flex items-center justify-between mb-3 text-sm">
+          <div className="flex items-center justify-between mb-3 max-md:mb-1.5 text-sm">
             <span className="text-white/50">
               {results.filter((r) => r.ok).length} guessed · {results.filter((r) => !r.ok).length} skipped
             </span>
@@ -284,7 +284,7 @@ export default function SwipeGame<T>({
               transition: startX.current === null ? 'transform 0.2s' : 'none',
               touchAction: 'none',
             }}
-            className={`select-none cursor-grab active:cursor-grabbing min-h-64 md:min-h-80 rounded-3xl border-2 flex items-center justify-center p-6 text-center ${
+            className={`select-none cursor-grab active:cursor-grabbing min-h-64 max-md:flex-1 md:min-h-80 rounded-3xl border-2 flex items-center justify-center p-6 max-md:p-3 text-center ${
               dx > SWIPE_PX / 2
                 ? 'border-emerald-400 bg-emerald-500/10'
                 : dx < -SWIPE_PX / 2
@@ -294,21 +294,21 @@ export default function SwipeGame<T>({
           >
             {renderCard(card)}
           </div>
-          <div className="grid grid-cols-2 gap-3 mt-4">
+          <div className="grid grid-cols-2 gap-3 mt-4 max-md:mt-2">
             <button
               onClick={() => next(false)}
-              className="flex items-center justify-center gap-2 rounded-2xl py-4 border border-red-400/40 text-red-300 hover:bg-red-500/10"
+              className="flex items-center justify-center gap-2 rounded-2xl py-4 max-md:py-3 border border-red-400/40 text-red-300 hover:bg-red-500/10"
             >
               <X size={18} /> Skip
             </button>
             <button
               onClick={() => next(true)}
-              className="flex items-center justify-center gap-2 rounded-2xl py-4 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/10"
+              className="flex items-center justify-center gap-2 rounded-2xl py-4 max-md:py-3 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/10"
             >
               <Check size={18} /> Guessed
             </button>
           </div>
-          <p className="text-xs text-white/40 text-center mt-3">Swipe the card, tap the buttons, or use ← → keys.</p>
+          <p className="max-md:hidden text-xs text-white/40 text-center mt-3">Swipe the card, tap the buttons, or use ← → keys.</p>
         </>
       )}
 
@@ -319,7 +319,7 @@ export default function SwipeGame<T>({
             {teams[turn]} got <span className="text-18-orange">{results.filter((r) => r.ok).length}</span>
           </p>
           {results.length > 0 && (
-            <ul className="mt-5 space-y-1 text-sm max-h-64 overflow-y-auto">
+            <ul className="mt-5 space-y-1 text-sm max-h-64 max-md:max-h-[30dvh] overflow-y-auto">
               {results.map((r, i) => (
                 <li key={i} className="flex items-center gap-2">
                   {r.ok ? <Check size={14} className="text-emerald-400" /> : <X size={14} className="text-red-400" />}
@@ -336,6 +336,6 @@ export default function SwipeGame<T>({
           </button>
         </div>
       )}
-    </div>
+    </GameScreen>
   );
 }

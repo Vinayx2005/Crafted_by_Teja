@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { Check, Minus, Plus, RotateCcw, Shuffle, Trophy, X } from 'lucide-react';
-import { GameHeader, buzzer, randInt } from '../GameShell';
+import { GameHeader, GameScreen, buzzer, randInt } from '../GameShell';
 
 type Phase = 'setup' | 'playing' | 'eliminated' | 'winner';
 
@@ -155,7 +155,7 @@ export default function LetterRush() {
 
   const field = 'bg-18-bg border border-18-border rounded-xl px-3 py-2 text-white outline-none focus:border-18-orange/60';
   const chip = (on: boolean) =>
-    `px-3 py-2 rounded-xl border text-sm ${on ? 'border-18-orange text-18-orange' : 'border-18-border text-white/70'}`;
+    `px-3 py-2 rounded-xl border text-sm ${phase === 'setup' ? '' : 'max-md:px-2.5 max-md:py-1.5 max-md:text-xs'} ${on ? 'border-18-orange text-18-orange' : 'border-18-border text-white/70'}`;
   const remaining = out.filter((v) => !v).length;
 
   // Category + seconds pickers: on the setup screen, and again after every knock-out.
@@ -170,7 +170,7 @@ export default function LetterRush() {
             </button>
           ))}
         </div>
-        <p className="text-xs text-white/40 mt-1">e.g. {EXAMPLES[category]}</p>
+        <p className={`text-xs text-white/40 mt-1 ${phase === 'setup' ? '' : 'max-md:hidden'}`}>e.g. {EXAMPLES[category]}</p>
       </div>
       <div>
         <span className="text-xs text-white/50">Seconds per person</span>
@@ -188,7 +188,7 @@ export default function LetterRush() {
             onChange={(e) => setSeconds(Number(e.target.value) || 0)}
             onBlur={() => setSeconds((s) => clamp(s, 2, 60))}
             aria-label="Custom seconds per person"
-            className={`${field} w-24`}
+            className={`${field} w-24 ${phase === 'setup' ? '' : 'max-md:w-14 max-md:px-2 max-md:py-1 max-md:text-sm'}`}
           />
         </div>
       </div>
@@ -196,7 +196,7 @@ export default function LetterRush() {
   );
 
   const roster = (
-    <ul className="flex flex-wrap gap-2 mt-6 justify-center">
+    <ul className="flex flex-wrap gap-2 max-md:gap-1.5 mt-6 max-md:mt-2 max-md:shrink-0 max-md:max-h-[5.5rem] max-md:overflow-y-auto justify-center">
       {players.map((p, i) => (
         <li
           key={i}
@@ -215,9 +215,9 @@ export default function LetterRush() {
   );
 
   return (
-    <div className="max-w-[748px] mx-auto px-4 md:px-6 py-10 md:py-16">
-      {/* 748px = 700px content + 2×24px padding */}
+    <GameScreen fit={phase !== 'setup'}>
       <GameHeader
+        compact={phase !== 'setup'}
         title="Startup Letter Rush"
         howToPlay={HOW_TO_PLAY}
         rules={RULES}
@@ -277,15 +277,15 @@ export default function LetterRush() {
 
       {phase === 'playing' && (
         <>
-          <div className="flex items-center justify-between mb-3 text-sm">
+          <div className="flex items-center justify-between mb-3 max-md:mb-2 text-sm">
             <span className="rounded-full border border-18-orange/50 text-18-orange px-3 py-1 text-xs font-bold">{category}</span>
             <span className="text-white/50">
               {remaining} left · {said} said
             </span>
           </div>
-          <div className="rounded-3xl border-2 border-18-border bg-18-surface p-6 md:p-8 text-center">
+          <div className="rounded-3xl border-2 border-18-border bg-18-surface p-6 max-md:p-3 max-md:flex-1 max-md:flex max-md:flex-col max-md:justify-center md:p-8 text-center">
             <p className="text-xs uppercase tracking-widest text-white/40">Starts with</p>
-            <p className="text-[120px] md:text-[160px] leading-none font-black text-18-orange">{letter}</p>
+            <p className="text-[120px] max-md:text-[min(40vw,24dvh)] md:text-[160px] leading-none font-black text-18-orange">{letter}</p>
             <p className="mt-4 text-xl md:text-2xl">
               <span className="font-black">{players[cur]}</span>
               <span className="text-white/50">, go!</span>
@@ -293,37 +293,37 @@ export default function LetterRush() {
             <p className={`text-4xl md:text-5xl font-black tabular-nums mt-2 ${left <= 2 ? 'text-red-400' : 'text-white'}`}>{left}s</p>
             <p className="text-xs text-white/40 mt-2">Next up: {players[nextActive(cur)]}</p>
           </div>
-          <div className="grid grid-cols-2 gap-3 mt-4">
+          <div className="grid grid-cols-2 gap-3 mt-4 max-md:mt-2">
             <button
               onClick={knockOut}
-              className="flex items-center justify-center gap-2 rounded-2xl py-4 border border-red-400/40 text-red-300 hover:bg-red-500/10"
+              className="flex items-center justify-center gap-2 rounded-2xl py-4 max-md:py-3 border border-red-400/40 text-red-300 hover:bg-red-500/10"
             >
               <X size={18} /> Out
             </button>
             <button
               onClick={saidIt}
-              className="flex items-center justify-center gap-2 rounded-2xl py-4 bg-emerald-500/90 hover:bg-emerald-500 text-white font-bold"
+              className="flex items-center justify-center gap-2 rounded-2xl py-4 max-md:py-3 bg-emerald-500/90 hover:bg-emerald-500 text-white font-bold"
             >
               <Check size={18} /> Said it
             </button>
           </div>
-          <p className="text-xs text-white/40 text-center mt-3">Admin: Said it (→ / Space) passes the turn. Out (←) for a wrong or repeated word.</p>
+          <p className="max-md:hidden text-xs text-white/40 text-center mt-3">Admin: Said it (→ / Space) passes the turn. Out (←) for a wrong or repeated word.</p>
           {roster}
         </>
       )}
 
       {phase === 'eliminated' && lastOut !== null && (
-        <div className="bg-18-surface border border-18-border rounded-2xl p-6">
+        <div className="bg-18-surface border border-18-border rounded-2xl p-6 max-md:p-4">
           <p className="text-center text-red-300 font-bold">Knocked out</p>
-          <p className="text-center text-3xl font-black mt-1 line-through decoration-red-400/70">{players[lastOut]}</p>
-          <p className="text-center text-white/50 text-sm mt-1">{remaining} players left</p>
+          <p className="text-center text-3xl max-md:text-2xl font-black mt-1 max-md:mt-0 line-through decoration-red-400/70">{players[lastOut]}</p>
+          <p className="text-center text-white/50 text-sm mt-1 max-md:mt-0">{remaining} players left</p>
 
-          <div className="mt-6 space-y-5 border-t border-18-border pt-5">
-            <p className="text-xs text-white/50 -mb-2">Admin: change anything for the next round</p>
+          <div className="mt-6 max-md:mt-3 space-y-5 max-md:space-y-3 border-t border-18-border pt-5 max-md:pt-3">
+            <p className="max-md:hidden text-xs text-white/50 -mb-2">Admin: change anything for the next round</p>
             <div>
               <span className="text-xs text-white/50">New letter</span>
               <div className="mt-1 flex items-center gap-3">
-                <span className="text-5xl font-black text-18-orange w-14 text-center">{letter}</span>
+                <span className="text-5xl max-md:text-4xl font-black text-18-orange w-14 text-center">{letter}</span>
                 <button
                   onClick={() => setLetter((l) => newLetter(l))}
                   className="inline-flex items-center gap-1 text-sm text-white/70 hover:text-white border border-18-border rounded-xl px-3 py-2"
@@ -337,7 +337,7 @@ export default function LetterRush() {
 
           <button
             onClick={resume}
-            className="mt-6 w-full bg-18-orange hover:bg-orange-600 text-white font-bold rounded-2xl py-4 transition-colors"
+            className="mt-6 max-md:mt-4 w-full bg-18-orange hover:bg-orange-600 text-white font-bold rounded-2xl py-4 max-md:py-3 transition-colors"
           >
             Continue — {players[cur]} starts with {letter}
           </button>
@@ -359,6 +359,6 @@ export default function LetterRush() {
           {roster}
         </div>
       )}
-    </div>
+    </GameScreen>
   );
 }

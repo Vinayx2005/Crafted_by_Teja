@@ -43,11 +43,11 @@ function Card({ c, category, revealed }: { c: EveryoneCard; category: Category; 
   return (
     <div className="w-full">
       {c.industry && (
-        <p className="text-xs font-bold uppercase tracking-widest text-18-orange mb-3">
+        <p className="text-xs font-bold uppercase tracking-widest text-18-orange mb-3 max-md:mb-1.5">
           {c.industry} {one}
         </p>
       )}
-      <div className="flex flex-col gap-2">
+      <div className="flex flex-col gap-2 max-md:gap-1">
         {rows.map((row, i) => (
           <Fragment key={i}>
             {i > 0 && <Sign>+</Sign>}

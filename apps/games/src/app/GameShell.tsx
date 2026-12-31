@@ -2,7 +2,7 @@
 
 // Bits every game page shares: header with How to play / Rules popup, buzzer, shuffle.
 
-import { useEffect, useState, type RefObject } from 'react';
+import { useEffect, useState, type ReactNode, type RefObject } from 'react';
 import { BookOpen, Info } from 'lucide-react';
 
 // Uniform random int in [0, n) from the crypto RNG (modulo bias is ~n/2^32 — negligible for deck sizes).
@@ -42,6 +42,24 @@ export function buzzer(ctx: AudioContext | null) {
   });
 }
 
+// The page around a game (748px = 700px content + 2×24px padding). With `fit`, phones get exactly one screen, over the
+// site header, as a flex column: the part marked max-md:flex-1 takes the height that is left. It scrolls only when a
+// screen is too short for its content. data-fit-screen stops the page behind from scrolling (globals.css).
+export function GameScreen({ fit, children }: { fit: boolean; children: ReactNode }) {
+  return (
+    <div
+      data-fit-screen={fit || undefined}
+      className={`max-w-[748px] mx-auto px-4 md:px-6 py-10 md:py-16 ${
+        fit
+          ? 'max-md:fixed max-md:inset-x-0 max-md:top-0 max-md:z-30 max-md:h-[100dvh] max-md:max-w-none max-md:overflow-y-auto max-md:bg-18-bg max-md:flex max-md:flex-col max-md:px-3 max-md:py-2'
+          : ''
+      }`}
+    >
+      {children}
+    </div>
+  );
+}
+
 type Help = 'all' | 'how' | 'rules';
 
 // Back link, title, How to play / Rules buttons and their popup. The popup opens once per page load.
@@ -53,6 +71,7 @@ export function GameHeader({
   dialog,
   onOpen,
   backHref = '/',
+  compact = false,
 }: {
   title: string;
   howToPlay: string[];
@@ -60,6 +79,7 @@ export function GameHeader({
   dialog: RefObject<HTMLDialogElement>;
   onOpen?: () => void;
   backHref?: string; // the tab this game is listed under
+  compact?: boolean; // phones: everything in one slim row, for screens that must not scroll
 }) {
   const [help, setHelp] = useState<Help>('all');
 
@@ -76,9 +96,16 @@ export function GameHeader({
 
   return (
     <>
-      <a href={backHref} className="text-xs text-white/50 hover:text-white">← All games</a>
-      <h1 className="text-3xl md:text-5xl font-black tracking-tight mt-3 mb-2">{title}</h1>
-      <div className="flex gap-2 mb-4">
+      <div className={compact ? 'max-md:flex max-md:items-center max-md:gap-3 max-md:mb-2' : ''}>
+      <a href={backHref} className="shrink-0 text-xs text-white/50 hover:text-white">← All games</a>
+      <h1
+        className={`text-3xl md:text-5xl font-black tracking-tight mt-3 mb-2 ${
+          compact ? 'max-md:flex-1 max-md:min-w-0 max-md:truncate max-md:text-sm max-md:my-0' : ''
+        }`}
+      >
+        {title}
+      </h1>
+      <div className={`flex gap-2 mb-4 ${compact ? 'max-md:mb-0' : ''}`}>
         {(
           [
             ['how', 'How to play', Info],
@@ -88,11 +115,13 @@ export function GameHeader({
           <button
             key={h}
             onClick={() => openHelp(h)}
+            aria-label={text}
             className="inline-flex items-center gap-1.5 text-xs text-white/70 hover:text-white border border-18-border hover:border-18-orange/50 rounded-full px-3 py-1.5 transition-colors"
           >
-            <Icon size={13} /> {text}
+            <Icon size={13} /> <span className={compact ? 'max-md:hidden' : ''}>{text}</span>
           </button>
         ))}
+      </div>
       </div>
 
       <dialog

@@ -4,8 +4,9 @@
 // All teams race on the same card at the same time; the admin (host) awards the point.
 
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowRight, Minus, Plus, RotateCcw, SkipForward, Trophy } from 'lucide-react';
-import { GameHeader, buzzer, shuffle } from './GameShell';
+import { ArrowRight, RotateCcw, SkipForward, Trophy } from 'lucide-react';
+import { GameHeader, GameScreen, buzzer, shuffle } from './GameShell';
+import { Scoreboard, TeamNames } from './Teams';
 
 type Phase = 'setup' | 'playing' | 'over';
 
@@ -24,7 +25,7 @@ type Props<T> = {
 export function Box({ label, compact, children }: { label: string; compact?: boolean; children: ReactNode }) {
   return (
     <div
-      className={`flex-1 min-w-0 rounded-2xl border border-18-border bg-18-bg p-2 md:p-3 min-h-[4.5rem] ${compact ? '' : 'md:min-h-[9.5rem]'} flex flex-col items-center justify-center gap-1 md:gap-2`}
+      className={`flex-1 min-w-0 rounded-2xl border border-18-border bg-18-bg p-2 max-md:py-1.5 md:p-3 min-h-[4.5rem] max-md:min-h-[3.5rem] ${compact ? '' : 'md:min-h-[9.5rem]'} flex flex-col items-center justify-center gap-1 md:gap-2`}
     >
       <span className="text-[10px] font-bold uppercase tracking-widest text-white/40">{label}</span>
       {children}
@@ -146,36 +147,18 @@ export default function TabooGame<T>({
   const leaders = teams.filter((_, i) => scores[i] === best);
 
   const scoreboard = (
-    <div className={`grid gap-2 mb-4 ${teams.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-4'}`}>
-      {teams.map((t, i) => (
-        <div key={i} className="bg-18-surface border border-18-border rounded-2xl px-3 py-2">
-          <p className="text-xs text-white/50 truncate">{t}</p>
-          <div className="flex items-center justify-between">
-            <button
-              aria-label={`Take a point from ${t}`}
-              onClick={() => setScores((s) => s.map((v, j) => (j === i ? v - 1 : v)))}
-              className="h-7 w-7 rounded-full border border-18-border text-white/60 hover:text-white flex items-center justify-center"
-            >
-              <Minus size={12} />
-            </button>
-            <span className="text-2xl md:text-3xl font-black tabular-nums">{scores[i]}</span>
-            <button
-              aria-label={`Give a point to ${t}`}
-              onClick={() => setScores((s) => s.map((v, j) => (j === i ? v + 1 : v)))}
-              className="h-7 w-7 rounded-full border border-18-border text-white/60 hover:text-white flex items-center justify-center"
-            >
-              <Plus size={12} />
-            </button>
-          </div>
-        </div>
-      ))}
-    </div>
+    <Scoreboard
+      teams={teams}
+      scores={scores}
+      compact={phase === 'playing'}
+      onAdjust={(team, by) => setScores((s) => s.map((v, j) => (j === team ? v + by : v)))}
+    />
   );
 
   return (
-    <div className="max-w-[748px] mx-auto px-4 md:px-6 py-10 md:py-16">
-      {/* 748px = 700px content + 2×24px padding */}
+    <GameScreen fit={phase !== 'setup'}>
       <GameHeader
+        compact={phase !== 'setup'}
         title={title}
         howToPlay={howToPlay}
         rules={rules}
@@ -191,37 +174,7 @@ export default function TabooGame<T>({
           <p className="text-white/60 mb-8 leading-relaxed">{intro}</p>
           <div className="space-y-5 bg-18-surface border border-18-border rounded-2xl p-5">
             {setup}
-            <div>
-              <span className="text-xs text-white/50">Teams</span>
-              <div className="mt-1 space-y-2">
-                {teams.map((t, i) => (
-                  <div key={i} className="flex gap-2">
-                    <input
-                      value={t}
-                      onChange={(e) => setTeams((ts) => ts.map((v, j) => (j === i ? e.target.value : v)))}
-                      aria-label={`Team ${i + 1} name`}
-                      className={`${field} flex-1`}
-                    />
-                    <button
-                      aria-label={`Remove ${t}`}
-                      disabled={teams.length <= 2}
-                      onClick={() => setTeams((ts) => ts.filter((_, j) => j !== i))}
-                      className="h-10 w-10 rounded-xl border border-18-border text-white/60 hover:text-white disabled:opacity-30 flex items-center justify-center"
-                    >
-                      <Minus size={14} />
-                    </button>
-                  </div>
-                ))}
-                {teams.length < 8 && (
-                  <button
-                    onClick={() => setTeams((ts) => [...ts, `Team ${String.fromCharCode(65 + ts.length)}`])}
-                    className="inline-flex items-center gap-1 text-sm text-white/70 hover:text-white"
-                  >
-                    <Plus size={14} /> Add team
-                  </button>
-                )}
-              </div>
-            </div>
+            <TeamNames teams={teams} onChange={setTeams} />
             <div>
               <span className="text-xs text-white/50">Seconds per card</span>
               <div className="mt-1 flex flex-wrap gap-2">
@@ -265,8 +218,9 @@ export default function TabooGame<T>({
 
       {phase === 'playing' && card !== undefined && (
         <>
-          {scoreboard}
-          <div className="flex items-center justify-between mb-3 text-sm">
+          {/* Phones with 3+ teams: the award buttons list every team, so the scoreboard makes room for the card. */}
+          <div className={revealed && teams.length > 2 ? 'max-md:hidden' : ''}>{scoreboard}</div>
+          <div className="flex items-center justify-between mb-3 max-md:mb-1.5 text-sm">
             <span className="text-white/50">
               Card {played.length + 1} of {Math.min(cardsPerGame, cards.length)}
             </span>
@@ -276,7 +230,7 @@ export default function TabooGame<T>({
           </div>
           <div
             key={pos}
-            className="min-h-64 md:min-h-80 rounded-3xl border-2 border-18-border bg-18-surface flex items-center justify-center p-4 md:p-6 text-center"
+            className="min-h-64 max-md:flex-1 md:min-h-80 rounded-3xl border-2 border-18-border bg-18-surface flex items-center justify-center p-4 max-md:p-3 md:p-6 text-center"
           >
             {renderCard(card, revealed)}
           </div>
@@ -285,58 +239,61 @@ export default function TabooGame<T>({
 
           {!revealed ? (
             <>
-              <div className="grid grid-cols-2 gap-3 mt-4">
+              <div className="grid grid-cols-2 gap-3 mt-4 max-md:mt-2">
                 <button
                   onClick={() => award(null)}
-                  className="flex items-center justify-center gap-2 rounded-2xl py-4 border border-18-border text-white/70 hover:text-white"
+                  className="flex items-center justify-center gap-2 rounded-2xl py-4 max-md:py-3 border border-18-border text-white/70 hover:text-white"
                 >
                   <SkipForward size={18} /> Skip
                 </button>
                 <button
                   onClick={() => setRevealed(true)}
-                  className="flex items-center justify-center gap-2 rounded-2xl py-4 bg-18-orange hover:bg-orange-600 text-white font-bold"
+                  className="flex items-center justify-center gap-2 rounded-2xl py-4 max-md:py-3 bg-18-orange hover:bg-orange-600 text-white font-bold"
                 >
                   Reveal <ArrowRight size={18} />
                 </button>
               </div>
-              <p className="text-xs text-white/40 text-center mt-3">All teams guess at once. Admin: Reveal when someone gets it (or use → / ←).</p>
+              <p className="max-md:hidden text-xs text-white/40 text-center mt-3">All teams guess at once. Admin: Reveal when someone gets it (or use → / ←).</p>
             </>
           ) : (
             <>
-              <p className="text-center text-sm text-white/60 mt-5 mb-2">Admin: who got it first?</p>
-              <div className={`grid gap-2 ${teams.length === 2 ? 'grid-cols-2' : 'grid-cols-2 md:grid-cols-4'}`}>
+              <p className="max-md:sr-only text-center text-sm text-white/60 mt-5 mb-2">Admin: who got it first?</p>
+              {/* Phones: teams and Nobody share one compact row. */}
+              <div
+                className={`grid gap-2 max-md:mt-2 ${teams.length === 2 ? 'grid-cols-3 md:grid-cols-2' : 'grid-cols-4'}`}
+              >
                 {teams.map((t, i) => (
                   <button
                     key={i}
                     onClick={() => award(i)}
-                    className="rounded-2xl py-4 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/10 font-bold truncate px-2"
+                    className="min-w-0 rounded-2xl py-4 max-md:py-1.5 px-2 border border-emerald-400/40 text-emerald-300 hover:bg-emerald-500/10 font-bold truncate max-md:text-sm"
                   >
-                    +1 {t}
+                    +1 <span className="max-md:block max-md:truncate max-md:text-xs">{t}</span>
                   </button>
                 ))}
+                <button
+                  onClick={() => award(null)}
+                  className={`${teams.length % 4 === 0 ? 'col-span-full' : 'md:col-span-full'} rounded-2xl py-3 max-md:py-1.5 max-md:px-1 max-md:text-xs border border-18-border text-white/60 hover:text-white`}
+                >
+                  Nobody got it
+                </button>
               </div>
-              <button
-                onClick={() => award(null)}
-                className="mt-2 w-full rounded-2xl py-3 border border-18-border text-white/60 hover:text-white"
-              >
-                Nobody got it
-              </button>
-              <p className="text-xs text-white/40 text-center mt-3">Keys: 1–{teams.length} to award a team, 0 for nobody.</p>
+              <p className="max-md:hidden text-xs text-white/40 text-center mt-3">Keys: 1–{teams.length} to award a team, 0 for nobody.</p>
             </>
           )}
         </>
       )}
 
       {phase === 'over' && (
-        <div className="bg-18-surface border border-18-orange/40 rounded-2xl p-6 md:p-8">
+        <div className="bg-18-surface border border-18-orange/40 rounded-2xl p-6 max-md:p-4 md:p-8">
           <div className="text-center">
-            <Trophy size={40} className="mx-auto text-18-orange" />
-            <p className="text-white/60 mt-4">{leaders.length > 1 ? 'It’s a tie between' : 'And the winner is'}</p>
+            <Trophy size={40} className="mx-auto text-18-orange max-md:h-7 max-md:w-7" />
+            <p className="text-white/60 mt-4 max-md:mt-1">{leaders.length > 1 ? 'It’s a tie between' : 'And the winner is'}</p>
             <p className="text-3xl font-black text-18-orange mt-1">{leaders.join(' & ')}</p>
             <p className="text-white/50 mt-1">with {best} point{best === 1 ? '' : 's'}</p>
           </div>
-          <div className="mt-6">{scoreboard}</div>
-          <ol className="mt-2 space-y-1 text-sm max-h-64 overflow-y-auto">
+          <div className="mt-6 max-md:mt-3">{scoreboard}</div>
+          <ol className="mt-2 space-y-1 text-sm max-h-64 max-md:max-h-[24dvh] overflow-y-auto">
             {played.map((p, i) => (
               <li key={i} className="flex justify-between gap-3">
                 <span className="text-white/80">{label(p.card)}</span>
@@ -348,12 +305,12 @@ export default function TabooGame<T>({
           </ol>
           <button
             onClick={() => setPhase('setup')}
-            className="mt-6 w-full bg-18-orange hover:bg-orange-600 text-white font-bold rounded-2xl py-4 transition-colors inline-flex items-center justify-center gap-2"
+            className="mt-6 max-md:mt-3 w-full bg-18-orange hover:bg-orange-600 text-white font-bold rounded-2xl py-4 max-md:py-3 transition-colors inline-flex items-center justify-center gap-2"
           >
             <RotateCcw size={16} /> Play again
           </button>
         </div>
       )}
-    </div>
+    </GameScreen>
   );
 }
