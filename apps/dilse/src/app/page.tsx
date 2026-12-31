@@ -99,7 +99,7 @@ export default async function Home() {
                     {book.description && <p className="text-gray-600 text-[16px]">{book.description}</p>}
                     <div>
                       <Link
-                        href="/books"
+                        href={`/books/${book.slug}`}
                         className="inline-flex h-8 rounded-full px-8 border border-black text-black hover:bg-black hover:text-white transition-colors items-center"
                       >
                         Read More

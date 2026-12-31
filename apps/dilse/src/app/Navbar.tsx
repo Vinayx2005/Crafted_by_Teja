@@ -28,7 +28,7 @@ export function Navbar() {
               key={l.href}
               href={l.href}
               className={`text-[14px] text-gray-800 hover:underline underline-offset-4 decoration-1 transition-colors ${
-                pathname === l.href ? 'underline' : ''
+                pathname === l.href || (l.href !== '/' && pathname.startsWith(`${l.href}/`)) ? 'underline' : ''
               }`}
             >
               {l.label}
